@@ -231,7 +231,11 @@ fn descriptor() -> abi::Descriptor {
         header: abi::Header::of::<abi::Descriptor>(),
         family_id: abi::Bytes::from_static(b"adv32"),
         plugin_id: abi::Bytes::from_static(b"shinki.emu.adv32"),
-        version: abi::Bytes::from_static(env!("CARGO_PKG_VERSION").as_bytes()),
+        version: abi::Bytes::from_static(
+            option_env!("SHINKI_EMU_PRODUCT_VERSION")
+                .unwrap_or(env!("CARGO_PKG_VERSION"))
+                .as_bytes(),
+        ),
         capabilities: abi::CAP_CPU_SURFACE | abi::CAP_RENDER_EXTENT,
         formats: FORMATS.as_ptr(),
         format_count: FORMATS.len(),
