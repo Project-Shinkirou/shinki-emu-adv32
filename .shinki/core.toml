@@ -1,0 +1,9 @@
+repo = "https://github.com/Project-Shinkirou/shinki-emu-adv32"
+plugin_id = "shinki.emu.adv32"
+
+[ohos]
+producer = "shinki-emu-adv32"
+library_package = "shinki-emu-core-shinki-emu-adv32"
+
+[ohos.targets]
+aarch64-unknown-linux-ohos = { soname = "libshinki_emu_core_adv32.so", workflow = true }

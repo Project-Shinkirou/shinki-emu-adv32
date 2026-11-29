@@ -29,7 +29,7 @@ jobs:
           - { target: aarch64-apple-darwin, runner: macos-15 }
     env:
       CARGO_INCREMENTAL: '0'
-      COREKIT_REF: 58d00070ebe02030de1cde9e3d91abd696201067
+      COREKIT_REF: ed344e07b3e4a29cbaca168a135050327300060a
       TARGET: ${{ matrix.target }}
       CORE_REPO: https://github.com/${{ github.repository }}
       CORE_PLUGIN: shinki.emu.adv32
