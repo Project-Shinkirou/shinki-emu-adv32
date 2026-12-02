@@ -4,6 +4,21 @@ Native `shinki.emu.adv32` core for ShinkiEMU ABI v3. The `shinki-emu-adv32` runt
 
 Standalone targets: Windows x64, Linux x64, macOS x64, and macOS ARM64. OpenHarmony ARM64 is an embedded Manager use case, not a standalone package target.
 
+## Screenshots
+
+Captured directly with `shinki-emu-headless run` (`shinki.emu.adv32` 0.1.0-beta.2, 1280×720) using user-supplied game data (*D.S. -Dal Segno-*).
+
+<table>
+  <tr>
+    <td><img src="docs/assets/screenshots/title.webp" alt="Shinki ADV32 headless capture — D.S. -Dal Segno- title screen"></td>
+    <td><img src="docs/assets/screenshots/gameplay.webp" alt="Shinki ADV32 headless capture — D.S. -Dal Segno- in-game dialogue scene"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Title screen &amp; layered sprite composition</sub></td>
+    <td align="center"><sub>In-game dialogue UI &amp; CJK text rendering</sub></td>
+  </tr>
+</table>
+
 ## Build and test
 
 Check out ShinkiEMU-CoreKit in `../CoreKit`. The fonts are included in this checkout; no Manager source is needed. Run the following from this directory on a supported native host, replacing `<target>` with the appropriate Rust target triple from [CI](.github/workflows/ci.yml):
