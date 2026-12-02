@@ -58,6 +58,8 @@ jobs:
           - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
           - { target: x86_64-apple-darwin, runner: macos-15-intel }
           - { target: aarch64-apple-darwin, runner: macos-15 }
+          - { target: aarch64-linux-android, runner: ubuntu-24.04, android_abi: arm64-v8a }
+          - { target: x86_64-linux-android, runner: ubuntu-24.04, android_abi: x86_64 }
     env:
       CARGO_INCREMENTAL: '0'
       COREKIT_REF: ed344e07b3e4a29cbaca168a135050327300060a
@@ -118,19 +120,36 @@ jobs:
         shell: bash
         run: brew install autoconf automake libtool pkgconf yasm
       - name: Install Linux native prerequisites
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && !matrix.android_abi
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm patchelf autoconf automake libtool autoconf-archive libclang-dev libasound2-dev libssl-dev
+      - name: Install pinned Android NDK and native tools
+        if: matrix.android_abi
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm clang libclang-dev autoconf autoconf-archive automake libtool-bin python3-jinja2 patch zip unzip gperf
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          set -o pipefail
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;30.0.16248370'
+          {
+            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370"
+            echo "SHINKI_EMU_ANDROID_NATIVE_API=28"
+          } >> "$GITHUB_ENV"
+          cargo install cargo-ndk --version 4.1.2 --locked
       - uses: actions/cache@v5
         with:
           path: ADV32/.work/vcpkg-binary-cache
           key: adv32-vcpkg-${{ matrix.target }}-${{ env.COREKIT_REF }}
       - run: rustup target add $env:TARGET
-      - run: cargo build --locked --workspace --target $env:TARGET
+      - if: ${{ !matrix.android_abi }}
+        run: cargo build --locked --workspace --target $env:TARGET
       - name: Expose the selected FFmpeg runtime to native tests
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' && !matrix.android_abi
         run: |
           $build = "target/$env:TARGET/debug/build"
           $reports = @(Get-Item "$build/shinki-emu-ffmpeg-*/out/native-inputs.json")
@@ -143,10 +162,25 @@ jobs:
           } else {
             "LD_LIBRARY_PATH=$($runtime -join ':')" >> $env:GITHUB_ENV
           }
-      - run: cargo test --locked --workspace --target $env:TARGET
+      - if: ${{ !matrix.android_abi }}
+        run: cargo test --locked --workspace --target $env:TARGET
       - name: Build the exact release cdylib and record Cargo outputs
+        if: ${{ !matrix.android_abi }}
         run: |
           cargo build --locked --release --lib --package $env:CORE_LIBRARY_PACKAGE --target $env:TARGET --message-format=json > "$env:CORE_BUILD_INPUT/cargo.jsonl"
+      - name: Cross-build the Android release cdylib
+        if: matrix.android_abi
+        shell: bash
+        run: |
+          ndk_json=$(cargo ndk-env --target "$TARGET" -P "$SHINKI_EMU_ANDROID_NATIVE_API" --json)
+          ndk_env=$(jq -er 'to_entries[] | "\(.key)=\(.value)"' <<< "$ndk_json")
+          mapfile -t ndk_vars <<< "$ndk_env"
+          clang=$(jq -er '.CLANG_PATH | select(type == "string" and length > 0)' <<< "$ndk_json")
+          # Use env to pass target-qualified keys such as CC_x86_64-linux-android.
+          env "${ndk_vars[@]}" CARGO_NDK_HOME="$ANDROID_NDK_HOME" \
+            _CARGO_NDK_LINK_CLANG="$clang" _CARGO_NDK_LINK_TARGET="--target=${TARGET}${SHINKI_EMU_ANDROID_NATIVE_API}" \
+            cargo build --locked --release --lib --package "$CORE_LIBRARY_PACKAGE" --target "$TARGET" \
+              --message-format=json > "$CORE_BUILD_INPUT/cargo.jsonl"
       - name: Install the pinned Rust license collector
         run: cargo install cargo-about --locked --version 0.9.3 --features cli --bin cargo-about
       - name: Resolve the target runtime and license closure
@@ -197,5 +231,5 @@ jobs:
     with:
       corekit-rev: 250aae94b341f9559f2aaf9d04ace31b958d73c5
       plugin-id: shinki.emu.adv32
-      targets: '["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","x86_64-apple-darwin","aarch64-apple-darwin"]'
+      targets: '["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","x86_64-apple-darwin","aarch64-apple-darwin","aarch64-linux-android","x86_64-linux-android"]'
       artifact-pattern: standalone-shinki.emu.adv32-*

@@ -181,6 +181,11 @@ static API: abi::CoreApi = abi::CoreApi {
     close: Some(close),
     extension: Some(extension),
 };
+#[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
+static ANDROID_CONTEXT_API: abi::AndroidContextV1 = abi::AndroidContextV1 {
+    header: abi::Header::of::<abi::AndroidContextV1>(),
+    initialize: Some(initialize_android_context),
+};
 
 type Result<T> = std::result::Result<T, NativeFailure>;
 
@@ -275,6 +280,17 @@ fn boundary(error: *mut abi::Error, action: impl FnOnce() -> Result<()>) -> abi:
             cause.status
         }
     }
+}
+
+#[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
+unsafe extern "C" fn initialize_android_context(
+    java_vm: *mut c_void,
+    application: *mut c_void,
+    error: *mut abi::Error,
+) -> abi::Status {
+    boundary(error, || unsafe {
+        shinki_emu_sdk::android_audio::bind_context(java_vm, application)
+    })
 }
 
 unsafe extern "C" fn initialize(
@@ -376,6 +392,8 @@ unsafe extern "C" fn open(
             .validate_request(descriptor.capabilities, request.render_extent)
             .map_err(invalid)?;
         let config = unsafe { config_entries(descriptor, request) }.map_err(invalid)?;
+        #[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
+        shinki_emu_sdk::android_audio::require_context()?;
         #[cfg(not(target_env = "ohos"))]
         let hardware_compositing = config.iter().any(|entry| {
             entry.id == HARDWARE_COMPOSITING && matches!(entry.value, ConfigValue::Bool(true))
@@ -781,10 +799,25 @@ unsafe extern "C" fn close(session: abi::Session, error: *mut abi::Error) -> abi
     })
 }
 
-unsafe extern "C" fn extension(_: abi::Bytes, _: u32, output: *mut *const c_void) -> abi::Status {
+unsafe extern "C" fn extension(
+    _name: abi::Bytes,
+    _version: u32,
+    output: *mut *const c_void,
+) -> abi::Status {
     if output.is_null() {
         return abi::INVALID_ARGUMENT;
     }
     unsafe { output.write(ptr::null()) };
+    #[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
+    {
+        let name = match unsafe { _name.as_slice(128) } {
+            Ok(name) => name,
+            Err(status) => return status,
+        };
+        if name == abi::ANDROID_CONTEXT_EXTENSION && _version == abi::ANDROID_CONTEXT_VERSION {
+            unsafe { output.write((&raw const ANDROID_CONTEXT_API).cast()) };
+            return abi::OK;
+        }
+    }
     abi::UNSUPPORTED
 }

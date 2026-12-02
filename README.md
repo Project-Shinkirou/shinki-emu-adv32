@@ -2,11 +2,11 @@
 
 Native `shinki.emu.adv32` core for ShinkiEMU ABI v3. The `shinki-emu-adv32` runtime crate can also be embedded without the standalone adapter.
 
-Standalone targets: Windows x64, Linux x64, macOS x64, and macOS ARM64. OpenHarmony ARM64 is an embedded Manager use case, not a standalone package target.
+Standalone targets include Windows x64, Linux x64, and both x64 and ARM64 on macOS and Android. OpenHarmony ARM64 uses the embedded Manager build.
 
 ## Build and test
 
-Check out ShinkiEMU-CoreKit in `../CoreKit`. The fonts are included in this checkout; no Manager source is needed. Run the following from this directory on a supported native host, replacing `<target>` with the appropriate Rust target triple from [CI](.github/workflows/ci.yml):
+Check out ShinkiEMU-CoreKit in `../CoreKit`. The fonts are included in this checkout. For desktop builds, run these commands on the matching host with a Rust target triple from [CI](.github/workflows/ci.yml).
 
 ```sh
 cargo build --locked --workspace --target <target>
@@ -14,6 +14,8 @@ cargo test --locked --workspace --target <target>
 ```
 
 The ADV32 adapter builds FFmpeg using CoreKit's pinned vcpkg configuration. Use the exact CoreKit commit recorded in [CI](.github/workflows/ci.yml). The workflow lists the host prerequisites and makes the built FFmpeg libraries available to tests on Windows and Linux. If CoreKit is private, set `COREKIT_READ_TOKEN` to a read-only token for it.
+
+The Android CI jobs cross-build the standalone adapter with NDK `30.0.16248370` at API 28. Cargo and the FFmpeg bindings use the same NDK compiler and sysroot, and CoreKit links FFmpeg statically for both Android targets.
 
 ## CI packages
 
@@ -25,7 +27,7 @@ Outside release runs, private CI uploads the verified artifact. Public CI upload
 
 1. Review redistribution and publish the required ShinkiEMU Manager release first.
 2. Tag a reviewed commit already on this repository's `main`. Use the exact product SemVer as the tag, for example `0.1.0-beta.1`, with no prefix. Reserve creation, updates, and deletion of these tags for release maintainers in the repository ruleset.
-3. CI publishes only the verified standalone ZIPs after all four target jobs succeed. OpenHarmony is separate. If the build needs a retry, rerun all jobs for that tag run.
+3. CI publishes the verified standalone ZIPs after all six target jobs succeed. OpenHarmony is separate. If the build needs a retry, rerun all jobs for that tag run.
 
 ## Local OpenHarmony integration
 
