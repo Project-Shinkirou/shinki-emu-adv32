@@ -30,6 +30,17 @@ cargo test --locked --workspace --target <target>
 
 The ADV32 adapter builds FFmpeg using CoreKit's pinned vcpkg configuration. Use the exact CoreKit commit recorded in [CI](.github/workflows/ci.yml). The workflow lists the host prerequisites and makes the built FFmpeg libraries available to tests on Windows and Linux. If CoreKit is private, set `COREKIT_READ_TOKEN` to a read-only token for it.
 
+### Android ARM64 standalone candidate
+
+Install NDK `30.0.16248370` and cargo-ndk `4.1.2`, set `ANDROID_NDK_HOME` to that NDK, and run:
+
+```sh
+rustup target add aarch64-linux-android
+cargo ndk -t arm64-v8a -P 28 build --locked --release --lib -p shinki-emu-core-shinki-emu-adv32
+```
+
+CoreKit stages the ARM64 ZIP from the release build’s Cargo output, as shown in [CI](.github/workflows/ci.yml). To test playback, use an ARM64 Android device and a Manager build that admits the matching ADV32 release and supplies `AndroidContextV1`. CPU compositing is the default. Verify native audio, movie playback, optional hardware compositing, and save persistence across suspend and resume on the device.
+
 ## CI packages
 
 Every hosted row builds its own release cdylib. CI resolves the native dependencies and licenses from that build's Cargo output, stages the ZIP, `core.json`, and `receipt.json` outside the checkout, and verifies the package before upload. The ABI descriptor and package use `0.1.0-ci.<run-number>` for branch pushes and pull requests, the exact `version` supplied to `workflow_dispatch`, or the SemVer in the release tag. The receipt and the manifest's `source-commit.txt` bind the archive to the ADV32 checkout SHA. The job summary records the verified archive SHA-256.
@@ -40,7 +51,7 @@ Outside release runs, private CI uploads the verified artifact. Public CI upload
 
 1. Review redistribution and publish the required ShinkiEMU Manager release first.
 2. Tag a reviewed commit already on this repository's `main`. Use the exact product SemVer as the tag, for example `0.1.0-beta.1`, with no prefix. Reserve creation, updates, and deletion of these tags for release maintainers in the repository ruleset.
-3. CI publishes only the verified standalone ZIPs after all four target jobs succeed. OpenHarmony is separate. If the build needs a retry, rerun all jobs for that tag run.
+3. CI publishes only the verified standalone ZIPs after all target jobs succeed. OpenHarmony is separate. If the build needs a retry, rerun all jobs for that tag run.
 
 ## Local OpenHarmony integration
 

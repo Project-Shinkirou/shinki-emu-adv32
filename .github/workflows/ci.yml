@@ -58,6 +58,7 @@ jobs:
           - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
           - { target: x86_64-apple-darwin, runner: macos-15-intel }
           - { target: aarch64-apple-darwin, runner: macos-15 }
+          - { target: aarch64-linux-android, runner: ubuntu-24.04 }
     env:
       CARGO_INCREMENTAL: '0'
       COREKIT_REF: ed344e07b3e4a29cbaca168a135050327300060a
@@ -118,19 +119,33 @@ jobs:
         shell: bash
         run: brew install autoconf automake libtool pkgconf yasm
       - name: Install Linux native prerequisites
-        if: runner.os == 'Linux'
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm patchelf autoconf automake libtool autoconf-archive libclang-dev libasound2-dev libssl-dev
+      - name: Set up Android ARM64 build tools
+        if: matrix.target == 'aarch64-linux-android'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm autoconf automake libtool autoconf-archive libclang-dev
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set +o pipefail
+          yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses > /dev/null
+          set -o pipefail
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --channel=0 'ndk;30.0.16248370'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --locked --version 4.1.2
       - uses: actions/cache@v5
         with:
           path: ADV32/.work/vcpkg-binary-cache
           key: adv32-vcpkg-${{ matrix.target }}-${{ env.COREKIT_REF }}
       - run: rustup target add $env:TARGET
-      - run: cargo build --locked --workspace --target $env:TARGET
+      - if: matrix.target != 'aarch64-linux-android'
+        run: cargo build --locked --workspace --target $env:TARGET
       - name: Expose the selected FFmpeg runtime to native tests
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' && matrix.target != 'aarch64-linux-android'
         run: |
           $build = "target/$env:TARGET/debug/build"
           $reports = @(Get-Item "$build/shinki-emu-ffmpeg-*/out/native-inputs.json")
@@ -143,10 +158,15 @@ jobs:
           } else {
             "LD_LIBRARY_PATH=$($runtime -join ':')" >> $env:GITHUB_ENV
           }
-      - run: cargo test --locked --workspace --target $env:TARGET
+      - if: matrix.target != 'aarch64-linux-android'
+        run: cargo test --locked --workspace --target $env:TARGET
       - name: Build the exact release cdylib and record Cargo outputs
         run: |
-          cargo build --locked --release --lib --package $env:CORE_LIBRARY_PACKAGE --target $env:TARGET --message-format=json > "$env:CORE_BUILD_INPUT/cargo.jsonl"
+          if ($env:TARGET -eq 'aarch64-linux-android') {
+            cargo ndk -t arm64-v8a -P 28 build --locked --release --lib --package $env:CORE_LIBRARY_PACKAGE --message-format=json > "$env:CORE_BUILD_INPUT/cargo.jsonl"
+          } else {
+            cargo build --locked --release --lib --package $env:CORE_LIBRARY_PACKAGE --target $env:TARGET --message-format=json > "$env:CORE_BUILD_INPUT/cargo.jsonl"
+          }
       - name: Install the pinned Rust license collector
         run: cargo install cargo-about --locked --version 0.9.3 --features cli --bin cargo-about
       - name: Resolve the target runtime and license closure
@@ -197,5 +217,5 @@ jobs:
     with:
       corekit-rev: 250aae94b341f9559f2aaf9d04ace31b958d73c5
       plugin-id: shinki.emu.adv32
-      targets: '["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","x86_64-apple-darwin","aarch64-apple-darwin"]'
+      targets: '["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","x86_64-apple-darwin","aarch64-apple-darwin","aarch64-linux-android"]'
       artifact-pattern: standalone-shinki.emu.adv32-*
