@@ -45,11 +45,13 @@ CoreKit stages the ARM64 ZIP from the release build’s Cargo output, as shown i
 
 Every hosted row builds its own release cdylib. CI resolves the native dependencies and licenses from that build's Cargo output, stages the ZIP, `core.json`, and `receipt.json` outside the checkout, and verifies the package before upload. The ABI descriptor and package use `0.1.0-ci.<run-number>` for branch pushes and pull requests, the exact `version` supplied to `workflow_dispatch`, or the SemVer in the release tag. The receipt and the manifest's `source-commit.txt` bind the archive to the ADV32 checkout SHA. The job summary records the verified archive SHA-256.
 
+The same ZIP contains [FFmpeg corresponding source and rebuild instructions](docs/licenses/shinki-emu-adv32/FFMPEG.md) under `licenses/ffmpeg-source/`. Windows and Linux use replaceable FFmpeg shared libraries. Both macOS architectures and Android ARM64 statically link FFmpeg and require rebuilding the core against the modified library.
+
 Outside release runs, private CI uploads the verified artifact. Public CI uploads it on manual dispatch with `upload_reviewed_artifact` enabled after license review.
 
 ### Publish a standalone release
 
-1. Review redistribution and publish the required ShinkiEMU Manager release first.
+1. Publish the required ShinkiEMU Manager release first. Manually dispatch the five CI rows at the exact release commit and version. Before tagging, review the resulting ZIPs and source inputs and verify shared-library replacement. The static rows unpack the staged ZIP and rebuild the core with an observable FFmpeg source change. That check verifies relinking and the ABI export; it does not run the core on an Android device.
 2. Tag a reviewed commit already on this repository's `main`. Use the exact product SemVer as the tag, for example `0.1.0-beta.1`, with no prefix. Reserve creation, updates, and deletion of these tags for release maintainers in the repository ruleset.
 3. CI publishes only the verified standalone ZIPs after all target jobs succeed. OpenHarmony is separate. If the build needs a retry, rerun all jobs for that tag run.
 

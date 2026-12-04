@@ -141,6 +141,10 @@ jobs:
         with:
           path: ADV32/.work/vcpkg-binary-cache
           key: adv32-vcpkg-${{ matrix.target }}-${{ env.COREKIT_REF }}
+      - name: Require the release's pinned FFmpeg recipe
+        run: |
+          'VCPKG_BINARY_SOURCES=clear;default,readwrite' >> $env:GITHUB_ENV
+          'VCPKG_OVERLAY_PORTS=' >> $env:GITHUB_ENV
       - run: rustup target add $env:TARGET
       - if: matrix.target != 'aarch64-linux-android'
         run: cargo build --locked --workspace --target $env:TARGET
@@ -183,6 +187,14 @@ jobs:
           --library-package $env:CORE_LIBRARY_PACKAGE --plugin-id $env:CORE_PLUGIN
           --target $env:TARGET --mode standalone
           --cargo-messages "$env:CORE_BUILD_INPUT/cargo.jsonl" --output "$env:CORE_BUILD_INPUT/closure.json"
+      - name: Attach FFmpeg corresponding source and rebuild inputs
+        run: >
+          python -B .github/scripts/ffmpeg_source.py
+          --source . --source-repo $env:CORE_REPO --source-commit $env:SHINKI_EMU_PRODUCT_SOURCE_COMMIT
+          --provider ../CoreKit --provider-repo https://github.com/Project-Shinkirou/ShinkiEMU-CoreKit --provider-commit $env:COREKIT_REF
+          --work .work --target $env:TARGET
+          --cargo-messages "$env:CORE_BUILD_INPUT/cargo.jsonl" --closure "$env:CORE_BUILD_INPUT/closure.json"
+          --instructions docs/licenses/shinki-emu-adv32/FFMPEG.md
       - name: Stage the reported core and its manifest
         run: >
           python -B ../CoreKit/tools/core-ci/stage_core.py
@@ -202,6 +214,14 @@ jobs:
             throw 'The verified artifact does not match this repository, commit, and product version.'
           }
           "Verified $($receipt.archive.name) from $($receipt.commit) (SHA-256: $($receipt.archive.sha256))" >> $env:GITHUB_STEP_SUMMARY
+      - name: Rebuild static FFmpeg core from the staged source with a test patch
+        if: runner.os == 'macOS' || matrix.target == 'aarch64-linux-android'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          archives=("$CORE_ARTIFACT"/*.zip)
+          [[ ${#archives[@]} -eq 1 ]]
+          bash .github/scripts/check_static_ffmpeg_relink.sh "${archives[0]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: >-
           needs.release-inputs.outputs.version != '' || github.event.repository.private == true ||
