@@ -163,10 +163,16 @@ jobs:
       - name: Build the exact release cdylib and record Cargo outputs
         run: |
           if ($env:TARGET -eq 'aarch64-linux-android') {
-            cargo ndk -t arm64-v8a -P 28 build --locked --release --lib --package $env:CORE_LIBRARY_PACKAGE --message-format=json > "$env:CORE_BUILD_INPUT/cargo.jsonl"
-          } else {
-            cargo build --locked --release --lib --package $env:CORE_LIBRARY_PACKAGE --target $env:TARGET --message-format=json > "$env:CORE_BUILD_INPUT/cargo.jsonl"
+            # cargo-ndk runs the compiler but does not forward Cargo's JSON stdout.
+            $ndk = cargo ndk-env --target $env:TARGET -P 28 --json | ConvertFrom-Json -AsHashtable
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($entry in $ndk.GetEnumerator()) {
+              [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
+            }
+            $env:_CARGO_NDK_LINK_CLANG = $ndk.CLANG_PATH
+            $env:_CARGO_NDK_LINK_TARGET = "--target=$($env:TARGET)28"
           }
+          cargo build --locked --release --lib --package $env:CORE_LIBRARY_PACKAGE --target $env:TARGET --message-format=json > "$env:CORE_BUILD_INPUT/cargo.jsonl"
       - name: Install the pinned Rust license collector
         run: cargo install cargo-about --locked --version 0.9.3 --features cli --bin cargo-about
       - name: Resolve the target runtime and license closure
