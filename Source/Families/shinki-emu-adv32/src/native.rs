@@ -393,7 +393,6 @@ unsafe extern "C" fn open(
         });
         #[cfg(all(
             target_os = "android",
-            target_arch = "aarch64",
             feature = "dynamic-plugin-export"
         ))]
         if !null_audio {
@@ -800,7 +799,6 @@ unsafe extern "C" fn extension(
     unsafe { output.write(ptr::null()) };
     #[cfg(all(
         target_os = "android",
-        target_arch = "aarch64",
         feature = "dynamic-plugin-export"
     ))]
     {
@@ -821,7 +819,6 @@ unsafe extern "C" fn extension(
 
 #[cfg(all(
     target_os = "android",
-    target_arch = "aarch64",
     feature = "dynamic-plugin-export"
 ))]
 static ANDROID_CONTEXT: abi::AndroidContextV1 = abi::AndroidContextV1 {
@@ -831,7 +828,6 @@ static ANDROID_CONTEXT: abi::AndroidContextV1 = abi::AndroidContextV1 {
 
 #[cfg(all(
     target_os = "android",
-    target_arch = "aarch64",
     feature = "dynamic-plugin-export"
 ))]
 unsafe extern "C" fn initialize_android_context(
