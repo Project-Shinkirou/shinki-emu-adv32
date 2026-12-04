@@ -8,4 +8,4 @@ ADV32 核心的 CRX 图像、CRM/PCK 归档和 XPCM 音频读取参考了 [GARbr
 
 Noto Sans JP and Noto Sans SC are embedded under the SIL Open Font License 1.1. See [OFL-NotoSansJP.txt](Assets/Fonts/OFL-NotoSansJP.txt) and [OFL-NotoSansSC.txt](Assets/Fonts/OFL-NotoSansSC.txt).
 
-For Windows x64 FFmpeg source and replacement instructions, see [WINDOWS-FFMPEG.md](docs/licenses/shinki-emu-adv32/WINDOWS-FFMPEG.md). The full product-era attribution is in the [original notices](https://github.com/Project-Shinkirou/ShinkiEMU/blob/1114b4ccf772557637dc6545d153356b31c0f1c4/THIRD_PARTY_NOTICES.md).
+ADV32 uses FFmpeg under LGPL-2.1-or-later. See [corresponding source and relinking](docs/licenses/shinki-emu-adv32/FFMPEG.md), or the [Windows-only recipe](docs/licenses/shinki-emu-adv32/WINDOWS-FFMPEG.md) for earlier packages. The full product-era attribution is in the [original notices](https://github.com/Project-Shinkirou/ShinkiEMU/blob/1114b4ccf772557637dc6545d153356b31c0f1c4/THIRD_PARTY_NOTICES.md).

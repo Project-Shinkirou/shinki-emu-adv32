@@ -181,11 +181,6 @@ static API: abi::CoreApi = abi::CoreApi {
     close: Some(close),
     extension: Some(extension),
 };
-#[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
-static ANDROID_CONTEXT_API: abi::AndroidContextV1 = abi::AndroidContextV1 {
-    header: abi::Header::of::<abi::AndroidContextV1>(),
-    initialize: Some(initialize_android_context),
-};
 
 type Result<T> = std::result::Result<T, NativeFailure>;
 
@@ -280,17 +275,6 @@ fn boundary(error: *mut abi::Error, action: impl FnOnce() -> Result<()>) -> abi:
             cause.status
         }
     }
-}
-
-#[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
-unsafe extern "C" fn initialize_android_context(
-    java_vm: *mut c_void,
-    application: *mut c_void,
-    error: *mut abi::Error,
-) -> abi::Status {
-    boundary(error, || unsafe {
-        shinki_emu_sdk::android_audio::bind_context(java_vm, application)
-    })
 }
 
 unsafe extern "C" fn initialize(
@@ -392,8 +376,6 @@ unsafe extern "C" fn open(
             .validate_request(descriptor.capabilities, request.render_extent)
             .map_err(invalid)?;
         let config = unsafe { config_entries(descriptor, request) }.map_err(invalid)?;
-        #[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
-        shinki_emu_sdk::android_audio::require_context()?;
         #[cfg(not(target_env = "ohos"))]
         let hardware_compositing = config.iter().any(|entry| {
             entry.id == HARDWARE_COMPOSITING && matches!(entry.value, ConfigValue::Bool(true))
@@ -409,6 +391,13 @@ unsafe extern "C" fn open(
             entry.id == HEADLESS_AUDIO_DEVICE
                 && matches!(&entry.value, ConfigValue::Enum(device) if device == NULL_AUDIO_DEVICE)
         });
+        #[cfg(all(
+            target_os = "android",
+            feature = "dynamic-plugin-export"
+        ))]
+        if !null_audio {
+            shinki_emu_sdk::android_audio::require_context()?;
+        }
         let skip_disc_check = config.iter().any(|entry| {
             entry.id == SKIP_DISC_CHECK && matches!(entry.value, ConfigValue::Bool(true))
         });
@@ -808,16 +797,45 @@ unsafe extern "C" fn extension(
         return abi::INVALID_ARGUMENT;
     }
     unsafe { output.write(ptr::null()) };
-    #[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
+    #[cfg(all(
+        target_os = "android",
+        feature = "dynamic-plugin-export"
+    ))]
     {
-        let name = match unsafe { _name.as_slice(128) } {
-            Ok(name) => name,
-            Err(status) => return status,
-        };
-        if name == abi::ANDROID_CONTEXT_EXTENSION && _version == abi::ANDROID_CONTEXT_VERSION {
-            unsafe { output.write((&raw const ANDROID_CONTEXT_API).cast()) };
-            return abi::OK;
+        let limit = abi::ANDROID_CONTEXT_EXTENSION.len();
+        if _version == abi::ANDROID_CONTEXT_VERSION && _name.len == limit {
+            match unsafe { _name.as_slice(limit) } {
+                Ok(name) if name == abi::ANDROID_CONTEXT_EXTENSION => {
+                    unsafe { output.write(ptr::from_ref(&ANDROID_CONTEXT).cast()) };
+                    return abi::OK;
+                }
+                Err(status) => return status,
+                Ok(_) => {}
+            }
         }
     }
     abi::UNSUPPORTED
+}
+
+#[cfg(all(
+    target_os = "android",
+    feature = "dynamic-plugin-export"
+))]
+static ANDROID_CONTEXT: abi::AndroidContextV1 = abi::AndroidContextV1 {
+    header: abi::Header::of::<abi::AndroidContextV1>(),
+    initialize: Some(initialize_android_context),
+};
+
+#[cfg(all(
+    target_os = "android",
+    feature = "dynamic-plugin-export"
+))]
+unsafe extern "C" fn initialize_android_context(
+    java_vm: *mut c_void,
+    application: *mut c_void,
+    error: *mut abi::Error,
+) -> abi::Status {
+    boundary(error, || unsafe {
+        shinki_emu_sdk::android_audio::bind_context(java_vm, application)
+    })
 }

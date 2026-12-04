@@ -58,8 +58,7 @@ jobs:
           - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
           - { target: x86_64-apple-darwin, runner: macos-15-intel }
           - { target: aarch64-apple-darwin, runner: macos-15 }
-          - { target: aarch64-linux-android, runner: ubuntu-24.04, android_abi: arm64-v8a }
-          - { target: x86_64-linux-android, runner: ubuntu-24.04, android_abi: x86_64 }
+          - { target: aarch64-linux-android, runner: ubuntu-24.04 }
     env:
       CARGO_INCREMENTAL: '0'
       COREKIT_REF: ed344e07b3e4a29cbaca168a135050327300060a
@@ -120,36 +119,37 @@ jobs:
         shell: bash
         run: brew install autoconf automake libtool pkgconf yasm
       - name: Install Linux native prerequisites
-        if: runner.os == 'Linux' && !matrix.android_abi
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
         shell: bash
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm patchelf autoconf automake libtool autoconf-archive libclang-dev libasound2-dev libssl-dev
-      - name: Install pinned Android NDK and native tools
-        if: matrix.android_abi
+      - name: Set up Android ARM64 build tools
+        if: matrix.target == 'aarch64-linux-android'
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm clang libclang-dev autoconf autoconf-archive automake libtool-bin python3-jinja2 patch zip unzip gperf
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config nasm yasm autoconf automake libtool autoconf-archive libclang-dev
           sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           set +o pipefail
-          yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+          yes | "$sdkmanager" --sdk_root="$ANDROID_HOME" --licenses > /dev/null
           set -o pipefail
-          "$sdkmanager" --sdk_root="$ANDROID_HOME" 'ndk;30.0.16248370'
-          {
-            echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370"
-            echo "SHINKI_EMU_ANDROID_NATIVE_API=28"
-          } >> "$GITHUB_ENV"
-          cargo install cargo-ndk --version 4.1.2 --locked
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" --channel=0 'ndk;30.0.16248370'
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          cargo install cargo-ndk --locked --version 4.1.2
       - uses: actions/cache@v5
         with:
           path: ADV32/.work/vcpkg-binary-cache
           key: adv32-vcpkg-${{ matrix.target }}-${{ env.COREKIT_REF }}
+      - name: Require the release's pinned FFmpeg recipe
+        run: |
+          'VCPKG_BINARY_SOURCES=clear;default,readwrite' >> $env:GITHUB_ENV
+          'VCPKG_OVERLAY_PORTS=' >> $env:GITHUB_ENV
       - run: rustup target add $env:TARGET
-      - if: ${{ !matrix.android_abi }}
+      - if: matrix.target != 'aarch64-linux-android'
         run: cargo build --locked --workspace --target $env:TARGET
       - name: Expose the selected FFmpeg runtime to native tests
-        if: runner.os != 'macOS' && !matrix.android_abi
+        if: runner.os != 'macOS' && matrix.target != 'aarch64-linux-android'
         run: |
           $build = "target/$env:TARGET/debug/build"
           $reports = @(Get-Item "$build/shinki-emu-ffmpeg-*/out/native-inputs.json")
@@ -162,25 +162,21 @@ jobs:
           } else {
             "LD_LIBRARY_PATH=$($runtime -join ':')" >> $env:GITHUB_ENV
           }
-      - if: ${{ !matrix.android_abi }}
+      - if: matrix.target != 'aarch64-linux-android'
         run: cargo test --locked --workspace --target $env:TARGET
       - name: Build the exact release cdylib and record Cargo outputs
-        if: ${{ !matrix.android_abi }}
         run: |
+          if ($env:TARGET -eq 'aarch64-linux-android') {
+            # cargo-ndk runs the compiler but does not forward Cargo's JSON stdout.
+            $ndk = cargo ndk-env --target $env:TARGET -P 28 --json | ConvertFrom-Json -AsHashtable
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($entry in $ndk.GetEnumerator()) {
+              [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value)
+            }
+            $env:_CARGO_NDK_LINK_CLANG = $ndk.CLANG_PATH
+            $env:_CARGO_NDK_LINK_TARGET = "--target=$($env:TARGET)28"
+          }
           cargo build --locked --release --lib --package $env:CORE_LIBRARY_PACKAGE --target $env:TARGET --message-format=json > "$env:CORE_BUILD_INPUT/cargo.jsonl"
-      - name: Cross-build the Android release cdylib
-        if: matrix.android_abi
-        shell: bash
-        run: |
-          ndk_json=$(cargo ndk-env --target "$TARGET" -P "$SHINKI_EMU_ANDROID_NATIVE_API" --json)
-          ndk_env=$(jq -er 'to_entries[] | "\(.key)=\(.value)"' <<< "$ndk_json")
-          mapfile -t ndk_vars <<< "$ndk_env"
-          clang=$(jq -er '.CLANG_PATH | select(type == "string" and length > 0)' <<< "$ndk_json")
-          # Use env to pass target-qualified keys such as CC_x86_64-linux-android.
-          env "${ndk_vars[@]}" CARGO_NDK_HOME="$ANDROID_NDK_HOME" \
-            _CARGO_NDK_LINK_CLANG="$clang" _CARGO_NDK_LINK_TARGET="--target=${TARGET}${SHINKI_EMU_ANDROID_NATIVE_API}" \
-            cargo build --locked --release --lib --package "$CORE_LIBRARY_PACKAGE" --target "$TARGET" \
-              --message-format=json > "$CORE_BUILD_INPUT/cargo.jsonl"
       - name: Install the pinned Rust license collector
         run: cargo install cargo-about --locked --version 0.9.3 --features cli --bin cargo-about
       - name: Resolve the target runtime and license closure
@@ -191,6 +187,14 @@ jobs:
           --library-package $env:CORE_LIBRARY_PACKAGE --plugin-id $env:CORE_PLUGIN
           --target $env:TARGET --mode standalone
           --cargo-messages "$env:CORE_BUILD_INPUT/cargo.jsonl" --output "$env:CORE_BUILD_INPUT/closure.json"
+      - name: Attach FFmpeg corresponding source and rebuild inputs
+        run: >
+          python -B .github/scripts/ffmpeg_source.py
+          --source . --source-repo $env:CORE_REPO --source-commit $env:SHINKI_EMU_PRODUCT_SOURCE_COMMIT
+          --provider ../CoreKit --provider-repo https://github.com/Project-Shinkirou/ShinkiEMU-CoreKit --provider-commit $env:COREKIT_REF
+          --work .work --target $env:TARGET
+          --cargo-messages "$env:CORE_BUILD_INPUT/cargo.jsonl" --closure "$env:CORE_BUILD_INPUT/closure.json"
+          --instructions docs/licenses/shinki-emu-adv32/FFMPEG.md
       - name: Stage the reported core and its manifest
         run: >
           python -B ../CoreKit/tools/core-ci/stage_core.py
@@ -210,6 +214,14 @@ jobs:
             throw 'The verified artifact does not match this repository, commit, and product version.'
           }
           "Verified $($receipt.archive.name) from $($receipt.commit) (SHA-256: $($receipt.archive.sha256))" >> $env:GITHUB_STEP_SUMMARY
+      - name: Rebuild static FFmpeg core from the staged source with a test patch
+        if: runner.os == 'macOS' || matrix.target == 'aarch64-linux-android'
+        shell: bash
+        run: |
+          shopt -s nullglob
+          archives=("$CORE_ARTIFACT"/*.zip)
+          [[ ${#archives[@]} -eq 1 ]]
+          bash .github/scripts/check_static_ffmpeg_relink.sh "${archives[0]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: >-
           needs.release-inputs.outputs.version != '' || github.event.repository.private == true ||
@@ -231,5 +243,5 @@ jobs:
     with:
       corekit-rev: 250aae94b341f9559f2aaf9d04ace31b958d73c5
       plugin-id: shinki.emu.adv32
-      targets: '["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","x86_64-apple-darwin","aarch64-apple-darwin","aarch64-linux-android","x86_64-linux-android"]'
+      targets: '["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","x86_64-apple-darwin","aarch64-apple-darwin","aarch64-linux-android"]'
       artifact-pattern: standalone-shinki.emu.adv32-*
