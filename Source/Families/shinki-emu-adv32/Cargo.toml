@@ -20,6 +20,7 @@ kira.workspace = true
 lru.workspace = true
 object.workspace = true
 roukaku-core.workspace = true
+roukaku-byte-source.workspace = true
 roukaku-media-core.workspace = true
 roukaku-text.workspace = true
 rustfft.workspace = true
@@ -34,7 +35,6 @@ windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32
 
 [target.'cfg(not(target_env = "ohos"))'.dependencies]
 shinki-emu-sdk = { workspace = true, features = ["device-audio", "gpu-render"] }
-roukaku-byte-source.workspace = true
 roukaku-platform.workspace = true
 tracing.workspace = true
 

@@ -315,8 +315,12 @@ mod hardware {
                 Some(output) => Ok(Self(Compositor::Hosted(GpuRenderer::new(
                     encoding, font, mapping, output,
                 )?))),
-                None => OffscreenWorker::new(encoding, font, mapping)
-                    .map(|worker| Self(Compositor::Compatibility(worker))),
+                None => {
+                    let logical = mapping.logical();
+                    let native = StageCanvas::new(logical, logical).map_err(render_error)?;
+                    OffscreenWorker::new(encoding, font, native)
+                        .map(|worker| Self(Compositor::Compatibility(worker)))
+                }
             }
         }
 
@@ -518,7 +522,7 @@ mod hardware {
             let mapping = self.mapping;
             let raster = mapping.raster();
             let scaled = raster != mapping.logical();
-            let density = mapping.scale();
+            let density = crate::text::raster_density(mapping.scale());
             let layouts = scene
                 .text
                 .iter()
@@ -536,7 +540,7 @@ mod hardware {
                 .text
                 .frame_parts_with_layout(&layouts, density, |index, layout| {
                     self.positioned
-                        .position(&scene.text[index].1, layout, encoding)
+                        .position(&scene.text[index].1, layout, encoding, density)
                 })
                 .map_err(render_error)?;
             let mut commands = text.lifecycle;
@@ -604,8 +608,11 @@ mod hardware {
                 sources.extend([None, None]);
             }
             debug_assert!(position <= tail);
+            let original_len = commands.len();
             self.residency
                 .prepare_with_sources(&mut commands, &sources)
+                .map_err(render_error)?;
+            crate::asset_filter::register(&self.output, mapping, &mut commands, original_len)
                 .map_err(render_error)?;
             let sequence = self.next_sequence()?;
             let pixels = self
@@ -642,13 +649,44 @@ mod hardware {
 
         fn present_raster(&mut self, pixels: &OwnedPixelBuffer) -> Result<()> {
             let sequence = self.next_sequence()?;
+            let logical = self.mapping.logical();
+            let raster = self.mapping.raster();
+            let commands = vec![
+                SceneCommand::PushClip {
+                    rect: self.mapping.viewport_rect().map_err(render_error)?,
+                },
+                SceneCommand::PushTransform {
+                    transform: self.mapping.logical_to_raster_transform(),
+                },
+                SceneCommand::Texture {
+                    id: "adv32-native-effect".into(),
+                    frame: roukaku_media_core::TextureFrame {
+                        width: logical.width,
+                        height: logical.height,
+                        rgba8: pixels.clone(),
+                    },
+                    destination: RectI::new(0, 0, logical.width, logical.height),
+                    blend: BlendMode::Opaque,
+                    opacity: 1.0,
+                },
+                SceneCommand::PopTransform,
+                SceneCommand::PopClip,
+            ];
+            // The hosted surface keeps its raster extent so pointer events
+            // use the same coordinate mapping throughout the effect.
             self.output
-                .present_native_raster(
-                    sequence,
-                    extent(self.mapping.logical()),
-                    extent(self.mapping.raster()),
-                    pixels,
+                .submit(
+                    &SceneFrame {
+                        sequence,
+                        width: raster.width,
+                        height: raster.height,
+                        clear_rgba: [0, 0, 0, 255],
+                        commands,
+                        semantics: None,
+                    },
+                    extent(logical),
                 )
+                .map(|_| ())
                 .map_err(render_error)
         }
     }

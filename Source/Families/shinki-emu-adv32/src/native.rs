@@ -124,7 +124,7 @@ const CONFIGURATION: &[abi::ConfigField] = &[
         default_value: abi::ConfigValue {
             kind: abi::VALUE_BOOL,
             reserved: 0,
-            integer: 0,
+            integer: 1,
             number: 0.0,
             text: abi::Bytes::EMPTY,
         },
@@ -186,8 +186,6 @@ type Result<T> = std::result::Result<T, NativeFailure>;
 
 struct SessionOptions {
     #[cfg(not(target_env = "ohos"))]
-    hardware_compositing: bool,
-    #[cfg(not(target_env = "ohos"))]
     gpu_host: Option<GpuSceneHost>,
     #[cfg(not(target_env = "ohos"))]
     null_audio: bool,
@@ -195,6 +193,7 @@ struct SessionOptions {
     font_file: Option<PathBuf>,
     #[cfg(feature = "video-ffmpeg")]
     cache_directory: Option<Arc<Path>>,
+    #[cfg(not(target_env = "ohos"))]
     render_extent: abi::Extent,
 }
 
@@ -377,9 +376,13 @@ unsafe extern "C" fn open(
             .map_err(invalid)?;
         let config = unsafe { config_entries(descriptor, request) }.map_err(invalid)?;
         #[cfg(not(target_env = "ohos"))]
-        let hardware_compositing = config.iter().any(|entry| {
-            entry.id == HARDWARE_COMPOSITING && matches!(entry.value, ConfigValue::Bool(true))
-        });
+        let hardware_compositing = config
+            .iter()
+            .find_map(|entry| match entry.value {
+                ConfigValue::Bool(value) if entry.id == HARDWARE_COMPOSITING => Some(value),
+                _ => None,
+            })
+            .unwrap_or(true);
         #[cfg(not(target_env = "ohos"))]
         let gpu_host = if hardware_compositing {
             unsafe { GpuSceneHost::from_request(raw_request) }.map_err(invalid)?
@@ -391,10 +394,7 @@ unsafe extern "C" fn open(
             entry.id == HEADLESS_AUDIO_DEVICE
                 && matches!(&entry.value, ConfigValue::Enum(device) if device == NULL_AUDIO_DEVICE)
         });
-        #[cfg(all(
-            target_os = "android",
-            feature = "dynamic-plugin-export"
-        ))]
+        #[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
         if !null_audio {
             shinki_emu_sdk::android_audio::require_context()?;
         }
@@ -409,8 +409,6 @@ unsafe extern "C" fn open(
         });
         let options = SessionOptions {
             #[cfg(not(target_env = "ohos"))]
-            hardware_compositing,
-            #[cfg(not(target_env = "ohos"))]
             gpu_host,
             #[cfg(not(target_env = "ohos"))]
             null_audio,
@@ -419,6 +417,7 @@ unsafe extern "C" fn open(
             #[cfg(feature = "video-ffmpeg")]
             cache_directory: unsafe { shinki_emu_sdk::native::host_cache_directory(raw_request) }
                 .map_err(invalid)?,
+            #[cfg(not(target_env = "ohos"))]
             render_extent: request.render_extent,
         };
         let path = PathBuf::from(unsafe { request.game_path.text(32768) }.map_err(invalid)?);
@@ -503,10 +502,30 @@ fn serve(
     vm.set_null_audio(options.null_audio);
     let (width, height) = vm.extent();
     let extent = abi::Extent { width, height };
-    let raster = if options.render_extent == abi::Extent::default() {
-        extent
+    #[cfg(target_env = "ohos")]
+    let raster = extent;
+    #[cfg(not(target_env = "ohos"))]
+    let raster = if let Some(host) = options.gpu_host {
+        let requested = if options.render_extent == abi::Extent::default() {
+            extent
+        } else {
+            options.render_extent
+        };
+        let canvas = StageCanvas::new(
+            Extent2D::new(extent.width, extent.height),
+            Extent2D::new(requested.width, requested.height),
+        )
+        .map_err(|_| invalid(abi::INVALID_ARGUMENT))?;
+        if vm
+            .enable_hardware_compositor(canvas, Some(host))
+            .map_err(runtime)?
+        {
+            requested
+        } else {
+            extent
+        }
     } else {
-        options.render_extent
+        extent
     };
     let canvas = StageCanvas::new(
         Extent2D::new(extent.width, extent.height),
@@ -514,11 +533,6 @@ fn serve(
     )
     .map_err(|_| invalid(abi::INVALID_ARGUMENT))?;
     vm.set_presentation(canvas);
-    #[cfg(not(target_env = "ohos"))]
-    if options.hardware_compositing {
-        vm.enable_hardware_compositor(canvas, options.gpu_host)
-            .map_err(runtime)?;
-    }
     let surface = abi::SurfaceInfo {
         kind: abi::SURFACE_CPU,
         pixel_format: abi::PIXEL_RGBA8,
@@ -797,10 +811,7 @@ unsafe extern "C" fn extension(
         return abi::INVALID_ARGUMENT;
     }
     unsafe { output.write(ptr::null()) };
-    #[cfg(all(
-        target_os = "android",
-        feature = "dynamic-plugin-export"
-    ))]
+    #[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
     {
         let limit = abi::ANDROID_CONTEXT_EXTENSION.len();
         if _version == abi::ANDROID_CONTEXT_VERSION && _name.len == limit {
@@ -817,19 +828,13 @@ unsafe extern "C" fn extension(
     abi::UNSUPPORTED
 }
 
-#[cfg(all(
-    target_os = "android",
-    feature = "dynamic-plugin-export"
-))]
+#[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
 static ANDROID_CONTEXT: abi::AndroidContextV1 = abi::AndroidContextV1 {
     header: abi::Header::of::<abi::AndroidContextV1>(),
     initialize: Some(initialize_android_context),
 };
 
-#[cfg(all(
-    target_os = "android",
-    feature = "dynamic-plugin-export"
-))]
+#[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
 unsafe extern "C" fn initialize_android_context(
     java_vm: *mut c_void,
     application: *mut c_void,

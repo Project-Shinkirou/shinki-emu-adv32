@@ -10,17 +10,22 @@ use lru::LruCache;
 use roukaku_core::Hash256;
 use roukaku_media_core::{GlyphBitmapFormat, MediaError};
 use roukaku_text::{
-    CosmicTextLayoutProvider, FontBindingContext, GlyphPlacement, LayoutConstraint,
-    LogicalTextLayout, OpenTypeFeature, OverflowPolicy, PackagedFont, TextDirection,
-    TextLayoutConfig, TextLayoutRequest, TextLayoutResult, TextRun, WrapPolicy,
-    font_unicode_coverage,
+    CosmicTextLayoutProvider, FontBindingContext, LayoutConstraint, OpenTypeFeature,
+    OverflowPolicy, PackagedFont, TextDirection, TextLayoutConfig, TextLayoutRequest,
+    TextLayoutResult, TextRun, WrapPolicy, font_unicode_coverage,
 };
-use shinki_emu_sdk::{TextOutline, TextScene, TextSceneLayout};
+#[cfg(any(not(target_env = "ohos"), test))]
+use shinki_emu_sdk::TextScene;
+use shinki_emu_sdk::{TextOutline, TextSceneLayout};
 use std::{collections::BTreeMap, num::NonZeroUsize, path::Path, sync::Arc};
 
 const FONT: &[u8] = include_bytes!("../../../../Assets/Fonts/NotoSansJP-Variable.ttf");
 const FONT_SC: &[u8] = include_bytes!("../../../../Assets/Fonts/NotoSansSC-Variable.ttf");
 const MAX_FONT_BYTES: usize = 32 * 1024 * 1024;
+
+pub(crate) fn raster_density(scale: f32) -> f32 {
+    (scale.clamp(0.5, 4.0) * 256.0).round() / 256.0
+}
 
 pub(crate) fn native_font(root: &Path) -> Result<Option<Arc<PackagedFont>>> {
     let Some(family) = native_data::font_face(root)? else {
@@ -176,6 +181,8 @@ impl Text {
                     voice: None,
                 }],
                 constraint: LayoutConstraint {
+                    rendering_preset: Default::default(),
+                    raster_scale: 1.0,
                     max_width: self.width.unwrap_or(available).max(1) as f32,
                     max_height: None,
                     max_lines: None,
@@ -211,9 +218,10 @@ impl Text {
 
     fn position_glyphs(
         &self,
-        mut layout: Arc<LogicalTextLayout>,
+        mut layout: Arc<TextLayoutResult>,
         encoding: &'static Encoding,
-    ) -> std::result::Result<Arc<LogicalTextLayout>, MediaError> {
+        density: f32,
+    ) -> Arc<TextLayoutResult> {
         // ADV32's GDI text renderer uses a half cell for a single-byte
         // character and a full cell for a double-byte character. The glyph's
         // advance is only used to center it inside that cell.
@@ -232,22 +240,36 @@ impl Text {
                 Some((index, (x, f32::from(cell))))
             })
             .collect();
-        Arc::make_mut(&mut layout).place_glyphs(|_, _, glyph| {
-            let mut placement = GlyphPlacement::from(glyph);
+        for glyph in Arc::make_mut(&mut layout)
+            .shaped_runs
+            .iter_mut()
+            .flat_map(|run| &mut run.glyphs)
+        {
             if let Some(&(x, advance)) = cells.get(&glyph.source.start) {
-                placement.x = x as f32 + (advance - glyph.advance) / 2.0;
-                placement.advance = advance;
+                let centered = x as f32 + (advance - glyph.advance) / 2.0;
+                let shift =
+                    (centered * density).round() as i32 - (glyph.x * density).round() as i32;
+                glyph.x = centered;
+                glyph.advance = advance;
+                glyph.render_x = glyph.render_x.map(|x| x.saturating_add(shift));
             }
-            Some(placement)
-        })?;
-        Ok(layout)
+        }
+        layout
     }
 }
 
+#[cfg(any(not(target_env = "ohos"), test))]
 pub(crate) fn new_scene(
     encoding: &'static Encoding,
     font: Option<&PackagedFont>,
 ) -> Result<TextScene> {
+    new_provider(encoding, font).map(TextScene::new)
+}
+
+fn new_provider(
+    encoding: &'static Encoding,
+    font: Option<&PackagedFont>,
+) -> Result<CosmicTextLayoutProvider> {
     let mut fonts = [
         ("Noto Sans JP", "asset:/font/adv32/noto-jp", FONT),
         ("Noto Sans SC", "asset:/font/adv32/noto-sc", FONT_SC),
@@ -272,7 +294,7 @@ pub(crate) fn new_scene(
         fonts.retain(|fallback| !fallback.family.eq_ignore_ascii_case(&font.family));
         fonts.insert(0, font.clone());
     }
-    let provider = CosmicTextLayoutProvider::new(
+    CosmicTextLayoutProvider::new(
         FontBindingContext {
             target: "adv32".into(),
             profile: "adv32".into(),
@@ -281,13 +303,12 @@ pub(crate) fn new_scene(
         fonts,
         TextLayoutConfig::production_defaults(),
     )
-    .map_err(text_error)?;
-    Ok(TextScene::new(provider))
+    .map_err(text_error)
 }
 
 type NativeLayoutKey = (u64, u16, &'static str);
 
-pub(crate) struct NativeTextLayouts(LruCache<NativeLayoutKey, Arc<LogicalTextLayout>>);
+pub(crate) struct NativeTextLayouts(LruCache<NativeLayoutKey, Arc<TextLayoutResult>>);
 
 impl NativeTextLayouts {
     pub(crate) fn new() -> Self {
@@ -297,24 +318,26 @@ impl NativeTextLayouts {
     pub(crate) fn position(
         &mut self,
         text: &Text,
-        layout: Arc<LogicalTextLayout>,
+        layout: Arc<TextLayoutResult>,
         encoding: &'static Encoding,
-    ) -> std::result::Result<Arc<LogicalTextLayout>, MediaError> {
+        density: f32,
+    ) -> std::result::Result<Arc<TextLayoutResult>, MediaError> {
         if !text.fixed_pitch {
             return Ok(layout);
         }
-        // Raster density and region origin do not affect logical cell placement.
+        // The layout revision includes raster density. Integer region origin is applied by the draw.
         let key = (layout.revision, text.size, encoding.name());
-        self.0
-            .try_get_or_insert(key, || text.position_glyphs(layout, encoding))
-            .map(Arc::clone)
+        Ok(self
+            .0
+            .get_or_insert(key, || text.position_glyphs(layout, encoding, density))
+            .clone())
     }
 }
 
 pub(crate) struct TextPainter {
     encoding: &'static Encoding,
     font: Option<Arc<PackagedFont>>,
-    raster: Option<TextScene>,
+    raster: Option<CosmicTextLayoutProvider>,
     positioned: NativeTextLayouts,
 }
 
@@ -338,28 +361,40 @@ impl TextPainter {
             return Ok(());
         }
         if self.raster.is_none() {
-            self.raster = Some(new_scene(self.encoding, self.font.as_deref())?);
+            self.raster = Some(new_provider(self.encoding, self.font.as_deref())?);
         }
         let encoding = self.encoding;
-        let request = text.request(
+        let mut request = text.request(
             "adv32:raster".into(),
             frame.width(),
             encoding,
             self.font.as_deref(),
         );
         let raster = self.raster.as_ref().expect("text scene initialized");
-        let logical = raster.shape_shared(&request.request).map_err(text_error)?;
-        let positioned = self
-            .positioned
-            .position(text, logical, encoding)
-            .map_err(text_error)?;
         let logical_width = frame.width();
         let (frame, mapping) = frame.text_raster();
-        let density = mapping.map_or(1.0, |mapping| mapping.scale());
-        let offset = (text.x as f32 * density, text.y as f32 * density);
-        let layout = raster
-            .rasterize_shared(&positioned, density, offset)
+        let density = mapping.map_or(1.0, |mapping| raster_density(mapping.scale()));
+        request.request.constraint.raster_scale = density;
+        let layout = raster.layout_shared(&request.request).map_err(text_error)?;
+        if layout.diagnostics.iter().any(|diagnostic| {
+            matches!(
+                diagnostic.severity,
+                roukaku_core::DiagnosticSeverity::Error
+                    | roukaku_core::DiagnosticSeverity::Blocking
+            )
+        }) {
+            return Err(text_error(MediaError::Diagnostics(
+                layout.diagnostics.clone(),
+            )));
+        }
+        let layout = self
+            .positioned
+            .position(text, layout, encoding, density)
             .map_err(text_error)?;
+        let offset = (
+            (text.x as f32 * density).round() as i32,
+            (text.y as f32 * density).round() as i32,
+        );
         let bitmaps: BTreeMap<_, _> = layout
             .glyph_resources
             .iter()
@@ -386,6 +421,10 @@ impl TextPainter {
                 0..frame.height(),
             )
         };
+        let origin = (
+            origin.0.saturating_add(offset.0),
+            origin.1.saturating_add(offset.1),
+        );
         let clip = [&clip_x, &clip_y];
         if text.outline {
             let radius = density.round().max(1.0) as i32;
@@ -466,15 +505,15 @@ mod tests {
         };
         let painter = new_scene(SHIFT_JIS, None).unwrap();
         let request = text.request("cells".into(), 1280, SHIFT_JIS, None);
-        let original = painter.shape_shared(&request.request).unwrap();
+        let original = painter.layout_shared(&request.request).unwrap();
         let mut layouts = NativeTextLayouts::new();
         let positioned = layouts
-            .position(&text, Arc::clone(&original), SHIFT_JIS)
+            .position(&text, Arc::clone(&original), SHIFT_JIS, 1.0)
             .unwrap();
         assert!(Arc::ptr_eq(
             &positioned,
             &layouts
-                .position(&text, Arc::clone(&original), SHIFT_JIS)
+                .position(&text, Arc::clone(&original), SHIFT_JIS, 1.0)
                 .unwrap()
         ));
         let glyphs = |layout: &TextLayoutResult| {

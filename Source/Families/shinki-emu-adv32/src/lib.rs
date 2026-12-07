@@ -2,6 +2,8 @@
 
 mod animation;
 mod archive;
+#[cfg(not(target_env = "ohos"))]
+mod asset_filter;
 mod audio;
 mod authorization;
 mod binary;

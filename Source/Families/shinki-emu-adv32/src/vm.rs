@@ -538,6 +538,7 @@ pub(crate) struct Vm {
     transition: Option<SceneTransition>,
     transition_backdrop: Option<OwnedPixelBuffer>,
     last_frame: Option<OwnedPixelBuffer>,
+    raster_pool: Vec<Arc<image::RgbaImage>>,
     screen_break: Option<ScreenBreak>,
     cut_in: SceneLayer,
     overlays: Vec<Sprite>,
@@ -735,6 +736,7 @@ impl Vm {
             transition: None,
             transition_backdrop: None,
             last_frame: None,
+            raster_pool: Vec::new(),
             screen_break: None,
             cut_in: SceneLayer::default(),
             overlays: Vec::new(),
@@ -867,7 +869,7 @@ impl Vm {
             return Ok(None);
         }
         match self.paint(false, self.presentation)? {
-            Canvas::Raster(raster) => Ok(Some(raster.into_image().into_raw().into())),
+            Canvas::Raster(raster) => Ok(Some(self.retain_raster(raster.into_image()))),
             #[cfg(not(target_env = "ohos"))]
             Canvas::Scene(_) => unreachable!("software presentation uses a raster canvas"),
         }
@@ -900,12 +902,18 @@ impl Vm {
         {
             return Ok(ready);
         }
-        let canvas = self.paint(use_gpu, self.presentation)?;
+        let hosted = self.gpu.as_ref().unwrap().is_hosted();
+        let presentation = if use_gpu || !hosted {
+            self.presentation
+        } else {
+            None
+        };
+        let canvas = self.paint(use_gpu, presentation)?;
         self.frame_dirty = false;
-        let compositor = self.gpu.as_mut().expect("GPU compositor is enabled");
         match canvas {
             Canvas::Raster(raster) => {
-                let pixels = raster.into_image().into_raw().into();
+                let pixels = self.retain_raster(raster.into_image());
+                let compositor = self.gpu.as_mut().unwrap();
                 compositor.present_raster(&pixels)?;
                 if compositor.is_hosted() {
                     self.last_frame = Some(pixels);
@@ -915,6 +923,7 @@ impl Vm {
                 }
             }
             Canvas::Scene(scene) => {
+                let compositor = self.gpu.as_mut().unwrap();
                 let pixels = compositor.render(scene, defer)?;
                 if compositor.is_hosted() {
                     self.last_frame = None;
@@ -929,14 +938,16 @@ impl Vm {
         &mut self,
         canvas: StageCanvas,
         host: Option<shinki_emu_sdk::gpu_scene::GpuSceneHost>,
-    ) -> Result<()> {
-        self.gpu = Some(crate::render::GpuCompositor::new(
+    ) -> Result<bool> {
+        let gpu = crate::render::GpuCompositor::new(
             self.text_encoding,
             self.text_painter.font(),
             canvas,
             host,
-        )?);
-        Ok(())
+        )?;
+        let hosted = gpu.is_hosted();
+        self.gpu = Some(gpu);
+        Ok(hosted)
     }
 
     fn screen_break_backdrop(&self) -> Result<Option<OwnedPixelBuffer>> {
@@ -2542,13 +2553,36 @@ impl Vm {
         }
     }
 
+    fn retain_raster(&mut self, image: image::RgbaImage) -> OwnedPixelBuffer {
+        let image = Arc::new(image);
+        if image.dimensions() == self.extent {
+            self.raster_pool.push(image.clone());
+        }
+        OwnedPixelBuffer::from_owned(roukaku_byte_source::OwnedByteBuffer::from_owner(
+            image,
+            |image| image.as_raw(),
+        ))
+    }
+
     fn paint(&mut self, gpu: bool, presentation: Option<StageCanvas>) -> Result<Canvas> {
         let (width, height) = self.extent;
         #[cfg(feature = "video-ffmpeg")]
         let gpu = gpu && self.movie.is_none();
-        let mut frame = match presentation {
-            Some(canvas) => Canvas::for_output(canvas, gpu),
-            None => Canvas::new(width, height),
+        let mut frame = if let Some(canvas) =
+            presentation.filter(|canvas| gpu || canvas.raster() != canvas.logical())
+        {
+            Canvas::for_output(canvas, gpu)
+        } else if let Some(index) = self.raster_pool.iter().position(|image| {
+            image.dimensions() == (width, height) && Arc::strong_count(image) == 1
+        }) {
+            let mut image =
+                Arc::try_unwrap(self.raster_pool.swap_remove(index)).expect("unleased raster");
+            for pixel in image.pixels_mut() {
+                *pixel = image::Rgba([0, 0, 0, 255]);
+            }
+            Canvas::from_image(image, None)
+        } else {
+            Canvas::new(width, height)
         };
         if let Some(entry) = &self.name_entry {
             if let Some(background) = &entry.backdrop {
@@ -2616,7 +2650,8 @@ impl Vm {
             if let Some(raster) = movie.frame() {
                 let (video_width, video_height) = raster.dimensions();
                 if (video_width, video_height) == self.extent {
-                    return Ok(Canvas::from_image(raster.clone(), presentation));
+                    frame.raster_mut().as_mut().copy_from_slice(raster.as_raw());
+                    return Ok(frame);
                 }
                 let scale =
                     (width as f64 / video_width as f64).min(height as f64 / video_height as f64);
@@ -3280,7 +3315,11 @@ impl Vm {
                     } else if let Some(frame) = self.screen_break_backdrop()? {
                         // The mask addresses logical pixels of the previous
                         // raster even when its stride is physical.
-                        (frame, self.presentation)
+                        let mapping = self.presentation.filter(|canvas| {
+                            let extent = canvas.raster();
+                            frame.len() == extent.width as usize * extent.height as usize * 4
+                        });
+                        (frame, mapping)
                     } else {
                         (self.compose()?.into_raw().into(), None)
                     };

@@ -14,6 +14,8 @@ use kira::{
         static_sound::{StaticSoundData, StaticSoundHandle},
     },
 };
+#[cfg(not(target_env = "ohos"))]
+use roukaku_platform::AudioWakeRegistration;
 #[cfg(target_env = "ohos")]
 use shinki_emu_sdk::runtime::{AudioSink, OhosAudioOutput, PcmFormat, PcmFormatSpec};
 #[cfg(feature = "video-ffmpeg")]
@@ -56,6 +58,8 @@ pub(crate) struct Audio {
     active: BTreeMap<u8, Arc<SoundProgress>>,
     voice_archive: Option<Archive>,
     worker: Option<JoinHandle<Result<()>>>,
+    #[cfg(not(target_env = "ohos"))]
+    wake: AudioWakeRegistration,
     #[cfg(target_env = "ohos")]
     sink: Arc<OhosAudioOutput>,
     #[cfg(feature = "video-ffmpeg")]
@@ -66,6 +70,8 @@ impl Audio {
     pub(crate) fn open(#[cfg(not(target_env = "ohos"))] null_audio: bool) -> Result<Self> {
         #[cfg(target_env = "ohos")]
         let sink = Arc::new(OhosAudioOutput::default());
+        #[cfg(not(target_env = "ohos"))]
+        let wake = AudioWakeRegistration::default();
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
         #[cfg(feature = "video-ffmpeg")]
@@ -75,6 +81,8 @@ impl Audio {
         let worker = {
             #[cfg(target_env = "ohos")]
             let sink = sink.clone();
+            #[cfg(not(target_env = "ohos"))]
+            let wake = wake.clone();
             let stop = stop.clone();
             let paused = paused.clone();
             #[cfg(feature = "video-ffmpeg")]
@@ -87,6 +95,8 @@ impl Audio {
                         sink,
                         #[cfg(not(target_env = "ohos"))]
                         null_audio,
+                        #[cfg(not(target_env = "ohos"))]
+                        wake,
                         &stop,
                         &paused,
                         &receive,
@@ -109,6 +119,8 @@ impl Audio {
             active: BTreeMap::new(),
             voice_archive: None,
             worker: Some(worker),
+            #[cfg(not(target_env = "ohos"))]
+            wake,
             #[cfg(target_env = "ohos")]
             sink,
             #[cfg(feature = "video-ffmpeg")]
@@ -233,6 +245,8 @@ impl Audio {
             return Ok(());
         };
         self.stop.store(true, Ordering::Release);
+        #[cfg(not(target_env = "ohos"))]
+        self.wake.notify();
         #[cfg(target_env = "ohos")]
         let cancel = self.sink.cancel();
         let worker = worker.join();
@@ -353,7 +367,8 @@ impl Backend for MixerBackend {
 fn run(
     #[cfg(target_env = "ohos")] sink: Arc<OhosAudioOutput>,
     #[cfg(not(target_env = "ohos"))] null_audio: bool,
-    stop: &Arc<AtomicBool>,
+    #[cfg(not(target_env = "ohos"))] wake: AudioWakeRegistration,
+    stop: &AtomicBool,
     paused: &AtomicBool,
     commands: &Receiver<Command>,
     ready: &SyncSender<()>,
@@ -370,7 +385,7 @@ fn run(
     let mut device = if null_audio {
         shinki_emu_sdk::NativeAudioOutput::open_null()
     } else {
-        shinki_emu_sdk::NativeAudioOutput::open(stop.clone())
+        shinki_emu_sdk::NativeAudioOutput::open_bounded_with_wake(Duration::from_millis(500), wake)
     }
     .map_err(audio_error)?;
 
