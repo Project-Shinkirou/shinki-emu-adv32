@@ -1,7 +1,20 @@
 use std::{env, error::Error, path::PathBuf, process::Command};
 
 fn main() -> Result<(), Box<dyn Error>> {
-    if env::var("TARGET").as_deref() != Ok("aarch64-linux-android") {
+    let target = env::var("TARGET")?;
+    if matches!(
+        target.as_str(),
+        "aarch64-apple-ios" | "aarch64-apple-ios-sim" | "x86_64-apple-ios"
+    ) {
+        println!(
+            "cargo:rustc-link-arg-cdylib=-Wl,-install_name,@rpath/shinki.emu.adv32.framework/shinki.emu.adv32"
+        );
+        return Ok(());
+    }
+    if !matches!(
+        target.as_str(),
+        "aarch64-linux-android" | "x86_64-linux-android"
+    ) {
         return Ok(());
     }
 
@@ -15,7 +28,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .join("../bin")
         .join(format!("clang{}", env::consts::EXE_SUFFIX));
     let output = Command::new(clang)
-        .args(["--target=aarch64-linux-android28", "--print-libgcc-file-name"])
+        .arg(format!("--target={target}28"))
+        .arg("--print-libgcc-file-name")
         .output()?;
     if !output.status.success() {
         return Err(format!(
@@ -26,7 +40,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let archive = PathBuf::from(std::str::from_utf8(&output.stdout)?.trim());
     if !archive.is_file() {
-        return Err(format!("Android compiler-rt archive not found: {}", archive.display()).into());
+        return Err(format!(
+            "Android compiler-rt archive not found: {}",
+            archive.display()
+        )
+        .into());
     }
     println!("cargo:rerun-if-changed={}", archive.display());
     println!("cargo:rustc-link-arg-cdylib={}", archive.display());

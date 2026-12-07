@@ -25,7 +25,10 @@ TRIPLETS = {
     "x86_64-unknown-linux-gnu": "x64-linux-dynamic",
     "x86_64-apple-darwin": "x64-osx",
     "aarch64-apple-darwin": "arm64-osx",
+    "aarch64-apple-ios": "arm64-ios",
+    "aarch64-unknown-linux-ohos": "arm64-ohos",
     "aarch64-linux-android": "arm64-android-ffmpeg",
+    "x86_64-linux-android": "x64-android-ffmpeg",
 }
 DEST = "licenses/ffmpeg-source"
 
@@ -122,7 +125,8 @@ def collect(args):
     prefix, copyright_file = read_ffmpeg_report(
         args.cargo_messages, args.provider, args.provider_repo, args.provider_commit, triplet)
     manifest = json.loads((args.provider / "build/vcpkg/ffmpeg/vcpkg.json").read_bytes())
-    vcpkg = args.work / "vcpkg"
+    override = os.environ.get("SHINKI_EMU_VCPKG_ROOT")
+    vcpkg = Path(override).resolve() if override else args.work / "vcpkg"
     baseline = manifest["builtin-baseline"]
     require(git(vcpkg, "rev-parse", "HEAD") == baseline and
             not git(vcpkg, "status", "--porcelain", "--untracked-files=no"),
@@ -175,9 +179,14 @@ def collect(args):
     if target.endswith("-windows-msvc"):
         toolchain["MSVC"] = os.environ["VCToolsVersion"]
         toolchain["Windows SDK"] = os.environ["WindowsSDKVersion"]
-    elif target.endswith("-apple-darwin"):
-        toolchain.update({"Xcode": run("xcodebuild", "-version"), "macOS SDK": run("xcrun", "--show-sdk-version"),
-                          "Clang": run("xcrun", "clang", "--version")})
+    elif "-apple-" in target:
+        sdk = "iphoneos" if target.endswith("-apple-ios") else "macosx"
+        toolchain.update({"Xcode": run("xcodebuild", "-version"),
+                          f"{sdk} SDK": run("xcrun", "--sdk", sdk, "--show-sdk-version"),
+                          "Clang": run("xcrun", "--sdk", sdk, "clang", "--version")})
+    elif target.endswith("-linux-ohos"):
+        sdk = Path(os.environ["OHOS_SDK_NATIVE"])
+        toolchain["Clang"] = run(str(sdk / "llvm/bin/clang.exe"), "--version")
     elif target.endswith("-linux-android"):
         ndk = Path(os.environ["ANDROID_NDK_HOME"])
         toolchain["NDK"] = (ndk / "source.properties").read_text(encoding="utf-8").strip()

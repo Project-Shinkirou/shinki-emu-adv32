@@ -46,8 +46,8 @@ case "$TARGET" in
     cargo "${args[@]}" --target "$TARGET"
     extension=dylib
     ;;
-  aarch64-linux-android)
-    cargo ndk -t arm64-v8a -P 28 "${args[@]}"
+  *-linux-android)
+    cargo ndk --target "$TARGET" -P 28 "${args[@]}"
     extension=so
     ;;
   *) exit 1 ;;
