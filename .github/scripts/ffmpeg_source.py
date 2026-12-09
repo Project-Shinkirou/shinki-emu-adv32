@@ -100,9 +100,19 @@ def ffmpeg_configuration(path, shared):
     return config
 
 
+def vcpkg_paths(prefix):
+    installed, installation, installations, work = prefix.parents[:4]
+    require(installed.name == "installed" and installations.name == "vcpkg-installs"
+            and installation.name.startswith(f"{prefix.name}-"),
+            "unexpected CoreKit vcpkg installation layout")
+    override = os.environ.get("SHINKI_EMU_VCPKG_ROOT")
+    checkout = (work.parent / override).resolve() if override else work / "vcpkg"
+    return checkout, work / "vcpkg-downloads"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("work", "source", "provider", "cargo-messages", "closure", "instructions"):
+    for name in ("source", "provider", "cargo-messages", "closure", "instructions"):
         parser.add_argument(f"--{name}", required=True, type=Path)
     for name in ("target", "source-repo", "source-commit", "provider-repo", "provider-commit"):
         parser.add_argument(f"--{name}", required=True)
@@ -125,8 +135,7 @@ def collect(args):
     prefix, copyright_file = read_ffmpeg_report(
         args.cargo_messages, args.provider, args.provider_repo, args.provider_commit, triplet)
     manifest = json.loads((args.provider / "build/vcpkg/ffmpeg/vcpkg.json").read_bytes())
-    override = os.environ.get("SHINKI_EMU_VCPKG_ROOT")
-    vcpkg = Path(override).resolve() if override else args.work / "vcpkg"
+    vcpkg, downloads = vcpkg_paths(prefix)
     baseline = manifest["builtin-baseline"]
     require(git(vcpkg, "rev-parse", "HEAD") == baseline and
             not git(vcpkg, "status", "--porcelain", "--untracked-files=no"),
@@ -140,7 +149,7 @@ def collect(args):
     output = args.closure.resolve().parent / "ffmpeg-source"
     output.mkdir()
     upstream = output / FFMPEG_ARCHIVE
-    cached = args.work / "vcpkg-downloads" / FFMPEG_ARCHIVE
+    cached = downloads / FFMPEG_ARCHIVE
     if cached.is_file():
         shutil.copyfile(cached, upstream)
     else:
@@ -186,7 +195,8 @@ def collect(args):
                           "Clang": run("xcrun", "--sdk", sdk, "clang", "--version")})
     elif target.endswith("-linux-ohos"):
         sdk = Path(os.environ["OHOS_SDK_NATIVE"])
-        toolchain["Clang"] = run(str(sdk / "llvm/bin/clang.exe"), "--version")
+        clang = sdk / "llvm/bin" / ("clang.exe" if os.name == "nt" else "clang")
+        toolchain["Clang"] = run(str(clang), "--version")
     elif target.endswith("-linux-android"):
         ndk = Path(os.environ["ANDROID_NDK_HOME"])
         toolchain["NDK"] = (ndk / "source.properties").read_text(encoding="utf-8").strip()

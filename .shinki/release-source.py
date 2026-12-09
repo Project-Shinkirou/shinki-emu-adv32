@@ -27,7 +27,7 @@ def main():
         "--source-commit", os.environ["SHINKI_EMU_PRODUCT_SOURCE_COMMIT"],
         "--provider", str(corekit),
         "--provider-repo", "https://github.com/Project-Shinkirou/ShinkiEMU-CoreKit",
-        "--provider-commit", provider_commit, "--work", str(closure.parent),
+        "--provider-commit", provider_commit,
         "--instructions", str(source / "docs/licenses/shinki-emu-adv32/FFMPEG.md"),
         "--cargo-messages", str(args.cargo_messages.resolve(strict=True)), "--closure", str(closure),
     ], cwd=source, check=True)
