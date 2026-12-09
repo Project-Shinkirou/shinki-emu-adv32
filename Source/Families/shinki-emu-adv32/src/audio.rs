@@ -1,4 +1,4 @@
-#[cfg(feature = "video-ffmpeg")]
+#[cfg(feature = "video")]
 use crate::movie::MovieAudio;
 use crate::{
     Error, Result,
@@ -18,7 +18,7 @@ use kira::{
 use roukaku_platform::AudioWakeRegistration;
 #[cfg(target_env = "ohos")]
 use shinki_emu_sdk::runtime::{AudioSink, OhosAudioOutput, PcmFormat, PcmFormatSpec};
-#[cfg(feature = "video-ffmpeg")]
+#[cfg(feature = "video")]
 use std::sync::Mutex;
 use std::{
     collections::BTreeMap,
@@ -62,7 +62,7 @@ pub(crate) struct Audio {
     wake: AudioWakeRegistration,
     #[cfg(target_env = "ohos")]
     sink: Arc<OhosAudioOutput>,
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     movie: Arc<Mutex<Option<Arc<MovieAudio>>>>,
 }
 
@@ -74,7 +74,7 @@ impl Audio {
         let wake = AudioWakeRegistration::default();
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
-        #[cfg(feature = "video-ffmpeg")]
+        #[cfg(feature = "video")]
         let movie = Arc::new(Mutex::new(None));
         let (commands, receive) = sync_channel(32);
         let (ready, wait) = sync_channel(1);
@@ -85,7 +85,7 @@ impl Audio {
             let wake = wake.clone();
             let stop = stop.clone();
             let paused = paused.clone();
-            #[cfg(feature = "video-ffmpeg")]
+            #[cfg(feature = "video")]
             let movie = movie.clone();
             thread::Builder::new()
                 .name("adv32-audio".into())
@@ -101,7 +101,7 @@ impl Audio {
                         &paused,
                         &receive,
                         &ready,
-                        #[cfg(feature = "video-ffmpeg")]
+                        #[cfg(feature = "video")]
                         &movie,
                     )
                 })?
@@ -123,7 +123,7 @@ impl Audio {
             wake,
             #[cfg(target_env = "ohos")]
             sink,
-            #[cfg(feature = "video-ffmpeg")]
+            #[cfg(feature = "video")]
             movie,
         })
     }
@@ -198,7 +198,7 @@ impl Audio {
         self.send(Command::Pan(channel, pan))
     }
 
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     pub(crate) fn set_movie_audio(&self, track: Option<Arc<MovieAudio>>) -> Result<()> {
         *self.movie.lock().map_err(audio_error)? = track;
         Ok(())
@@ -372,7 +372,7 @@ fn run(
     paused: &AtomicBool,
     commands: &Receiver<Command>,
     ready: &SyncSender<()>,
-    #[cfg(feature = "video-ffmpeg")] movie: &Mutex<Option<Arc<MovieAudio>>>,
+    #[cfg(feature = "video")] movie: &Mutex<Option<Arc<MovieAudio>>>,
 ) -> Result<()> {
     #[cfg(target_env = "ohos")]
     sink.configure(PcmFormatSpec {
@@ -485,7 +485,7 @@ fn run(
                 state != PlaybackState::Stopped
             });
         }
-        #[cfg(feature = "video-ffmpeg")]
+        #[cfg(feature = "video")]
         let movie_position = if active {
             let track = movie.lock().map_err(audio_error)?.clone();
             track
@@ -501,7 +501,7 @@ fn run(
         let Some(buffer) = buffer else {
             break;
         };
-        #[cfg(feature = "video-ffmpeg")]
+        #[cfg(feature = "video")]
         if let Some((track, position)) = movie_position {
             track.accepted(position);
         }

@@ -14,7 +14,7 @@ mod game;
 mod graphics;
 mod mes;
 mod message;
-#[cfg(feature = "video-ffmpeg")]
+#[cfg(feature = "video")]
 mod movie;
 mod native;
 mod native_data;
@@ -52,7 +52,7 @@ enum Error {
     #[error("ADV32 render: {0}")]
     Render(String),
     #[error("ADV32 movie: {0}")]
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     Movie(String),
     #[error("unsupported ADV32 command 0x{opcode:02x} in {script} at 0x{offset:x}")]
     UnsupportedCommand {

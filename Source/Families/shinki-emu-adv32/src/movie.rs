@@ -3,8 +3,8 @@ use image::RgbaImage;
 use shinki_emu_sdk::{
     CoreError,
     video::{
-        DecodeCompletion, DecodedMediaPacket, FfmpegAudioOutputFormat, FfmpegStreamLimits,
-        PcmQueue, VideoDecoderWorker, stage_movie_file,
+        AudioOutputFormat, DecodeCompletion, DecodedMediaPacket, PcmQueue, VideoDecoderWorker,
+        VideoLimits, stage_movie_file,
     },
 };
 use std::{
@@ -65,7 +65,7 @@ pub(crate) struct Movie {
 
 impl Movie {
     pub(crate) fn open(path: PathBuf, cache_directory: Option<Arc<Path>>) -> Result<Self> {
-        let decoder = VideoDecoderWorker::open_file(
+        let decoder = VideoDecoderWorker::open_preferred_file(
             move |stop| {
                 let convert = |error: std::io::Error| {
                     CoreError::invalid("SHINKI_EMU_ADV32_MOVIE_SOURCE", error.to_string())
@@ -96,12 +96,13 @@ impl Movie {
                 }
                 Ok(staged)
             },
-            FfmpegStreamLimits {
+            None,
+            VideoLimits {
                 max_encoded_bytes: MAX_MOVIE_BYTES as usize,
                 max_audio_packet_bytes: MAX_AUDIO_PACKET_BYTES,
                 ..Default::default()
             },
-            Some(FfmpegAudioOutputFormat {
+            Some(AudioOutputFormat {
                 sample_rate: MIX_RATE,
                 channels: 2,
             }),

@@ -1,4 +1,4 @@
-#[cfg(feature = "video-ffmpeg")]
+#[cfg(feature = "video")]
 use crate::movie::Movie;
 use crate::{
     Error, Result,
@@ -336,7 +336,7 @@ enum Wait {
     NameEntry,
     Motion,
     Credits,
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     Movie,
     Finished,
 }
@@ -472,9 +472,9 @@ pub(crate) struct Vm {
     animation: Option<Animation>,
     animation_position: (i32, i32),
     staff_roll: Option<StaffRoll>,
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     movie: Option<Movie>,
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     movie_cache_directory: Option<Arc<Path>>,
     palette: BTreeMap<u16, [u8; 3]>,
     parties: BTreeMap<u8, Vec<Button>>,
@@ -667,9 +667,9 @@ impl Vm {
             animation: None,
             animation_position: (0, 0),
             staff_roll: None,
-            #[cfg(feature = "video-ffmpeg")]
+            #[cfg(feature = "video")]
             movie: None,
-            #[cfg(feature = "video-ffmpeg")]
+            #[cfg(feature = "video")]
             movie_cache_directory: None,
             palette: BTreeMap::new(),
             parties: BTreeMap::new(),
@@ -890,7 +890,7 @@ impl Vm {
             && self.screen_break.is_none()
             && !self.cut_in.has_mask()
             && !self.actors.values().any(|actor| actor.layer.has_mask());
-        #[cfg(feature = "video-ffmpeg")]
+        #[cfg(feature = "video")]
         let use_gpu = use_gpu && self.movie.is_none();
         if use_gpu
             && defer
@@ -1108,7 +1108,7 @@ impl Vm {
         } else {
             (elapsed, events)
         };
-        #[cfg(feature = "video-ffmpeg")]
+        #[cfg(feature = "video")]
         if let Some(movie) = &mut self.movie {
             let audio = self
                 .audio
@@ -1395,7 +1395,7 @@ impl Vm {
                         self.advance(true)?;
                     }
                 }
-                #[cfg(feature = "video-ffmpeg")]
+                #[cfg(feature = "video")]
                 RuntimeEvent::Key {
                     code: KeyCode::Escape,
                     state: KeyState::Pressed,
@@ -1620,7 +1620,7 @@ impl Vm {
             return Ok(());
         }
         match self.wait {
-            #[cfg(feature = "video-ffmpeg")]
+            #[cfg(feature = "video")]
             Wait::Movie => self.stop_movie()?,
             Wait::Input
             | Wait::Timer {
@@ -2566,7 +2566,7 @@ impl Vm {
 
     fn paint(&mut self, gpu: bool, presentation: Option<StageCanvas>) -> Result<Canvas> {
         let (width, height) = self.extent;
-        #[cfg(feature = "video-ffmpeg")]
+        #[cfg(feature = "video")]
         let gpu = gpu && self.movie.is_none();
         let mut frame = if let Some(canvas) =
             presentation.filter(|canvas| gpu || canvas.raster() != canvas.logical())
@@ -2645,7 +2645,7 @@ impl Vm {
             roll.draw(&mut frame);
             return Ok(frame);
         }
-        #[cfg(feature = "video-ffmpeg")]
+        #[cfg(feature = "video")]
         if let Some(movie) = &self.movie {
             if let Some(raster) = movie.frame() {
                 let (video_width, video_height) = raster.dimensions();
@@ -3868,7 +3868,7 @@ impl Vm {
                 self.switch_script(bytes)?;
             }
             (0x51, None) => self.next_label = Some(bytes.to_vec()),
-            #[cfg(feature = "video-ffmpeg")]
+            #[cfg(feature = "video")]
             (0x52, None) => {
                 if self.variable(99, 202)? == 0 {
                     self.start_movie(&decode_japanese(bytes)?)?;
@@ -5702,12 +5702,12 @@ impl Vm {
         }
     }
 
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     pub(crate) fn set_movie_cache_directory(&mut self, cache_directory: Option<Arc<Path>>) {
         self.movie_cache_directory = cache_directory;
     }
 
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     fn start_movie(&mut self, name: &str) -> Result<()> {
         let path = self.game.resource("movie", name, "mpg")?.to_path_buf();
         self.ensure_audio()?;
@@ -5721,7 +5721,7 @@ impl Vm {
         Ok(())
     }
 
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     fn stop_movie(&mut self) -> Result<()> {
         if let Some(movie) = self.movie.take() {
             let audio = self

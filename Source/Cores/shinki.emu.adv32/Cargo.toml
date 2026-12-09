@@ -10,5 +10,8 @@ publish = false
 name = "shinki_emu_adv32"
 crate-type = ["cdylib"]
 
+[features]
+video-ffmpeg = ["shinki-emu-adv32/video-ffmpeg"]
+
 [dependencies]
-shinki-emu-adv32 = { path = "../../Families/shinki-emu-adv32", default-features = false, features = ["dynamic-plugin-export", "video-ffmpeg"] }
+shinki-emu-adv32 = { path = "../../Families/shinki-emu-adv32", default-features = false, features = ["dynamic-plugin-export", "video"] }

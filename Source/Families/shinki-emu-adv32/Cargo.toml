@@ -9,7 +9,8 @@ build = "build.rs"
 [features]
 default = []
 dynamic-plugin-export = []
-video-ffmpeg = ["shinki-emu-sdk/video-ffmpeg"]
+video = ["shinki-emu-sdk/video"]
+video-ffmpeg = ["video", "shinki-emu-sdk/video-ffmpeg"]
 
 [dependencies]
 encoding_rs.workspace = true

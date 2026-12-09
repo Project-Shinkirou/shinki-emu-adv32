@@ -191,7 +191,7 @@ struct SessionOptions {
     null_audio: bool,
     skip_disc_check: bool,
     font_file: Option<PathBuf>,
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     cache_directory: Option<Arc<Path>>,
     #[cfg(not(target_env = "ohos"))]
     render_extent: abi::Extent,
@@ -414,7 +414,7 @@ unsafe extern "C" fn open(
             null_audio,
             skip_disc_check,
             font_file,
-            #[cfg(feature = "video-ffmpeg")]
+            #[cfg(feature = "video")]
             cache_directory: unsafe { shinki_emu_sdk::native::host_cache_directory(raw_request) }
                 .map_err(invalid)?,
             #[cfg(not(target_env = "ohos"))]
@@ -495,7 +495,7 @@ fn serve(
         .map_err(runtime)?
         .ok_or_else(|| invalid(abi::NO_MATCH))?;
     let mut vm = Vm::new(game, options.font_file.as_deref()).map_err(runtime)?;
-    #[cfg(feature = "video-ffmpeg")]
+    #[cfg(feature = "video")]
     vm.set_movie_cache_directory(options.cache_directory);
     vm.set_skip_disc_check(options.skip_disc_check);
     #[cfg(not(target_env = "ohos"))]
