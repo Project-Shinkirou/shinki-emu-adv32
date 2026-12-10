@@ -666,7 +666,8 @@ mod hardware {
                         rgba8: pixels.clone(),
                     },
                     destination: RectI::new(0, 0, logical.width, logical.height),
-                    blend: BlendMode::Opaque,
+                    // The native canvas is composited over opaque black.
+                    blend: BlendMode::Alpha,
                     opacity: 1.0,
                 },
                 SceneCommand::PopTransform,
@@ -689,6 +690,19 @@ mod hardware {
                 .map(|_| ())
                 .map_err(render_error)
         }
+    }
+
+    #[test]
+    #[ignore = "requires a hardware GPU"]
+    fn native_effect_raster_is_accepted_by_gpu_scene_renderer() {
+        use roukaku_media_core::Extent2D;
+
+        let mapping = StageCanvas::new(Extent2D::new(32, 16), Extent2D::new(96, 48)).unwrap();
+        let output = SceneOutput::offscreen(native_wgpu_instance().unwrap()).unwrap();
+        let mut renderer = GpuRenderer::new(encoding_rs::SHIFT_JIS, None, mapping, output).unwrap();
+        renderer
+            .present_raster(&vec![255; 32 * 16 * 4].into())
+            .unwrap();
     }
 
     fn extent(size: roukaku_media_core::Extent2D) -> Extent {
