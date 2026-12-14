@@ -67,3 +67,7 @@ cargo check --locked -p shinki-emu-adv32 --target aarch64-unknown-linux-ohos
 This is an embedded build check. It does not produce a standalone archive or signed composition input.
 
 See [origin revisions](ORIGINS.md) and [third-party notices](THIRD_PARTY_NOTICES.md). Commercial game data is supplied by the user.
+
+## Licensing
+
+This core as a whole is [GPL-3.0-only](LICENSE-GPL-3.0). Earlier grants remain valid for the code they cover. Retain the original [MIT](LICENSE-MIT) and [Apache](LICENSE-APACHE) notices. Third-party code and assets keep their own licenses.

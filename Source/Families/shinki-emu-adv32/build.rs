@@ -11,6 +11,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         && std::env::var_os("CARGO_FEATURE_DYNAMIC_PLUGIN_EXPORT").is_some()
         && std::env::var_os("CARGO_FEATURE_VIDEO_FFMPEG").is_some();
     for path in [
+        "LICENSE-GPL-3.0",
         "LICENSE-MIT",
         "LICENSE-APACHE",
         "docs/licenses/shinki-emu-adv32/GARbro.txt",
