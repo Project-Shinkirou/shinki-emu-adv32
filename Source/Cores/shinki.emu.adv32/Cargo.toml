@@ -11,4 +11,7 @@ name = "shinki_emu_adv32"
 crate-type = ["cdylib"]
 
 [dependencies]
-shinki-emu-adv32 = { path = "../../Families/shinki-emu-adv32", default-features = false, features = ["dynamic-plugin-export", "video"] }
+shinki-emu-adv32 = { path = "../../Families/shinki-emu-adv32", default-features = false, features = ["dynamic-plugin-export"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+shinki-emu-adv32 = { path = "../../Families/shinki-emu-adv32", default-features = false, features = ["video"] }

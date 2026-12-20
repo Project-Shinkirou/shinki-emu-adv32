@@ -1,9 +1,14 @@
 use crate::{Error, game::Game, vm::Vm};
 use roukaku_media_core::{Extent2D, OwnedPixelBuffer};
 use shinki_emu_abi as abi;
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 use shinki_emu_sdk::gpu_scene::GpuSceneHost;
-#[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
+#[cfg(any(
+    target_os = "android",
+    target_os = "ios",
+    target_arch = "wasm32",
+    target_env = "ohos"
+))]
 use shinki_emu_sdk::runtime::WindowCommand;
 use shinki_emu_sdk::{
     StageCanvas,
@@ -18,14 +23,20 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync_channel},
+        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     },
+    time::Instant,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    sync::mpsc::RecvTimeoutError,
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const FORMAT: abi::Bytes = abi::Bytes::from_static(b"adv32.mes");
 const FORMATS: &[abi::Bytes] = &[FORMAT];
+#[cfg(not(target_arch = "wasm32"))]
 const RENDER: abi::RenderExtentSupport = abi::RenderExtentSupport {
     min: abi::Extent {
         width: 320,
@@ -43,24 +54,25 @@ const RENDER: abi::RenderExtentSupport = abi::RenderExtentSupport {
     flags: abi::RENDER_PRESERVE_ASPECT,
     reserved: 0,
 };
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 const HARDWARE_COMPOSITING: &str = "hardware_compositing";
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 const HEADLESS_AUDIO_DEVICE: &str = "headless_audio_device";
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 const NULL_AUDIO_DEVICE: &str = "nullaudiodevice";
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 const AUDIO_DEVICES: &[abi::Bytes] = &[
     abi::Bytes::from_static(b"native"),
     abi::Bytes::from_static(NULL_AUDIO_DEVICE.as_bytes()),
 ];
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 const AUDIO_DEVICE_LABELS: &[abi::Bytes] = &[
     abi::Bytes::from_static(b"Native audio"),
     abi::Bytes::from_static(b"Clocked null audio (test only)"),
 ];
 const FONT_FILE: &str = "font_file";
 const SKIP_DISC_CHECK: &str = "skip_disc_check";
+#[cfg(not(target_arch = "wasm32"))]
 const DISC_CONFIGURATION: abi::ConfigField = abi::ConfigField {
     id: abi::Bytes::from_static(SKIP_DISC_CHECK.as_bytes()),
     label: abi::Bytes::from_static(b"Skip startup disc check"),
@@ -87,6 +99,7 @@ const DISC_CONFIGURATION: abi::ConfigField = abi::ConfigField {
     step: 0.0,
     unit: abi::Bytes::EMPTY,
 };
+#[cfg(not(target_arch = "wasm32"))]
 const FONT_CONFIGURATION: abi::ConfigField = abi::ConfigField {
     id: abi::Bytes::from_static(FONT_FILE.as_bytes()),
     label: abi::Bytes::from_static(b"Font file"),
@@ -111,9 +124,11 @@ const FONT_CONFIGURATION: abi::ConfigField = abi::ConfigField {
     step: 0.0,
     unit: abi::Bytes::EMPTY,
 };
+#[cfg(target_arch = "wasm32")]
+const CONFIGURATION: &[abi::ConfigField] = &[];
 #[cfg(target_env = "ohos")]
 const CONFIGURATION: &[abi::ConfigField] = &[FONT_CONFIGURATION, DISC_CONFIGURATION];
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 const CONFIGURATION: &[abi::ConfigField] = &[
     FONT_CONFIGURATION,
     DISC_CONFIGURATION,
@@ -169,14 +184,14 @@ const CONFIGURATION: &[abi::ConfigField] = &[
 static PROBE_ID: Mutex<String> = Mutex::new(String::new());
 static API: abi::CoreApi = abi::CoreApi {
     header: abi::Header::of::<abi::CoreApi>(),
-    initialize: Some(initialize),
+    layout: abi::CORE_LAYOUT,
     describe: Some(describe),
-    probe: Some(probe),
+
     open: Some(open),
     input: Some(input),
-    control: Some(control),
+
     state: Some(state),
-    frame: Some(frame),
+
     cancel: Some(cancel),
     close: Some(close),
     extension: Some(extension),
@@ -185,15 +200,15 @@ static API: abi::CoreApi = abi::CoreApi {
 type Result<T> = std::result::Result<T, NativeFailure>;
 
 struct SessionOptions {
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     gpu_host: Option<GpuSceneHost>,
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     null_audio: bool,
     skip_disc_check: bool,
     font_file: Option<PathBuf>,
     #[cfg(feature = "video")]
     cache_directory: Option<Arc<Path>>,
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     render_extent: abi::Extent,
 }
 
@@ -235,14 +250,20 @@ fn descriptor() -> abi::Descriptor {
                 .unwrap_or(env!("CARGO_PKG_VERSION"))
                 .as_bytes(),
         ),
+        #[cfg(not(target_arch = "wasm32"))]
         capabilities: abi::CAP_CPU_SURFACE | abi::CAP_RENDER_EXTENT,
+        #[cfg(target_arch = "wasm32")]
+        capabilities: abi::CAP_CPU_SURFACE,
         formats: FORMATS.as_ptr(),
         format_count: FORMATS.len(),
         configuration: CONFIGURATION.as_ptr(),
         configuration_count: CONFIGURATION.len(),
         display_name: abi::Bytes::from_static(b"Shinki ADV32"),
         family_name: abi::Bytes::from_static(b"ADV32"),
+        #[cfg(not(target_arch = "wasm32"))]
         render: RENDER,
+        #[cfg(target_arch = "wasm32")]
+        render: Default::default(),
     }
 }
 
@@ -338,12 +359,16 @@ struct Shared {
 
 enum Command {
     Input(Vec<RuntimeEvent>),
+    #[cfg(not(target_arch = "wasm32"))]
     Pause(bool),
 }
 
 struct Handle {
     shared: Arc<Shared>,
     queue: SyncSender<Command>,
+    #[cfg(target_arch = "wasm32")]
+    execution: std::cell::RefCell<Execution>,
+    #[cfg(not(target_arch = "wasm32"))]
     thread: JoinHandle<Result<()>>,
 }
 
@@ -375,7 +400,7 @@ unsafe extern "C" fn open(
             .validate_request(descriptor.capabilities, request.render_extent)
             .map_err(invalid)?;
         let config = unsafe { config_entries(descriptor, request) }.map_err(invalid)?;
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         let hardware_compositing = config
             .iter()
             .find_map(|entry| match entry.value {
@@ -383,13 +408,13 @@ unsafe extern "C" fn open(
                 _ => None,
             })
             .unwrap_or(true);
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         let gpu_host = if hardware_compositing {
             unsafe { GpuSceneHost::from_request(raw_request) }.map_err(invalid)?
         } else {
             None
         };
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         let null_audio = config.iter().any(|entry| {
             entry.id == HEADLESS_AUDIO_DEVICE
                 && matches!(&entry.value, ConfigValue::Enum(device) if device == NULL_AUDIO_DEVICE)
@@ -408,16 +433,16 @@ unsafe extern "C" fn open(
             _ => None,
         });
         let options = SessionOptions {
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             gpu_host,
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             null_audio,
             skip_disc_check,
             font_file,
             #[cfg(feature = "video")]
             cache_directory: unsafe { shinki_emu_sdk::native::host_cache_directory(raw_request) }
                 .map_err(invalid)?,
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             render_extent: request.render_extent,
         };
         let path = PathBuf::from(unsafe { request.game_path.text(32768) }.map_err(invalid)?);
@@ -435,45 +460,57 @@ unsafe extern "C" fn open(
         }
         let suspended = request.window.suspended != 0;
         let (queue, commands) = sync_channel(64);
-        let (ready, startup) = sync_channel(1);
-        let thread = thread::Builder::new()
-            .name("adv32-native".into())
-            .spawn(move || {
-                let worker_services = Arc::clone(&services);
-                let mut result = catch_unwind(AssertUnwindSafe(|| {
-                    serve(&path, suspended, options, worker_services, commands, &ready)
-                }))
-                .unwrap_or_else(|_| Err(invalid(abi::PANICKED)));
-                if let Err(cause) = &result {
-                    let _ = ready.try_send(Err(cause.clone()));
+        #[cfg(not(target_arch = "wasm32"))]
+        let (shared, thread) = {
+            let (ready, startup) = sync_channel(1);
+            let thread = thread::Builder::new()
+                .name("adv32-native".into())
+                .spawn(move || {
+                    let worker_services = Arc::clone(&services);
+                    let mut result = catch_unwind(AssertUnwindSafe(|| {
+                        serve(&path, suspended, options, worker_services, commands, &ready)
+                    }))
+                    .unwrap_or_else(|_| Err(invalid(abi::PANICKED)));
+                    if let Err(cause) = &result {
+                        let _ = ready.try_send(Err(cause.clone()));
+                    }
+                    services.invalidate();
+                    if services.cancelled.load(Ordering::Acquire)
+                        && result
+                            .as_ref()
+                            .is_err_and(|cause| cause.status == abi::CANCELLED)
+                    {
+                        result = Ok(());
+                    }
+                    result
+                })
+                .map_err(|_| invalid(abi::CORE_ERROR))?;
+            let shared = match startup.recv() {
+                Ok(Ok(shared)) => shared,
+                result => {
+                    let _ = thread.join();
+                    return Err(result
+                        .ok()
+                        .and_then(std::result::Result::err)
+                        .unwrap_or_else(|| invalid(abi::CORE_ERROR)));
                 }
-                services.invalidate();
-                if services.cancelled.load(Ordering::Acquire)
-                    && result
-                        .as_ref()
-                        .is_err_and(|cause| cause.status == abi::CANCELLED)
-                {
-                    result = Ok(());
-                }
-                result
-            })
-            .map_err(|_| invalid(abi::CORE_ERROR))?;
-        let shared = match startup.recv() {
-            Ok(Ok(shared)) => shared,
-            result => {
-                let _ = thread.join();
-                return Err(result
-                    .ok()
-                    .and_then(std::result::Result::err)
-                    .unwrap_or_else(|| invalid(abi::CORE_ERROR)));
-            }
+            };
+            (shared, thread)
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (shared, execution) = {
+            let (shared, exec) = prepare(&path, suspended, options, services, commands)?;
+            (shared, std::cell::RefCell::new(exec))
         };
         *output = abi::OpenResult {
             surface: shared.surface,
             session: Box::into_raw(Box::new(Handle {
                 shared,
                 queue,
+                #[cfg(not(target_arch = "wasm32"))]
                 thread,
+                #[cfg(target_arch = "wasm32")]
+                execution,
             }))
             .cast(),
             context_epoch: 1,
@@ -483,14 +520,13 @@ unsafe extern "C" fn open(
     })
 }
 
-fn serve(
+fn prepare(
     path: &Path,
-    mut suspended: bool,
+    suspended: bool,
     options: SessionOptions,
     services: Arc<ServiceContext>,
-    commands: Receiver<Command>,
-    ready: &SyncSender<Result<Arc<Shared>>>,
-) -> Result<()> {
+    #[cfg(target_arch = "wasm32")] commands: Receiver<Command>,
+) -> Result<(Arc<Shared>, Execution)> {
     let game = Game::find(path)
         .map_err(runtime)?
         .ok_or_else(|| invalid(abi::NO_MATCH))?;
@@ -498,13 +534,13 @@ fn serve(
     #[cfg(feature = "video")]
     vm.set_movie_cache_directory(options.cache_directory);
     vm.set_skip_disc_check(options.skip_disc_check);
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     vm.set_null_audio(options.null_audio);
     let (width, height) = vm.extent();
     let extent = abi::Extent { width, height };
-    #[cfg(target_env = "ohos")]
+    #[cfg(any(target_env = "ohos", target_arch = "wasm32"))]
     let raster = extent;
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     let raster = if let Some(host) = options.gpu_host {
         let requested = if options.render_extent == abi::Extent::default() {
             extent
@@ -567,79 +603,62 @@ fn serve(
         }),
         leases: Arc::new(AtomicUsize::new(0)),
     });
+
+    let started = Instant::now();
+    Ok((
+        shared,
+        Execution {
+            vm,
+            suspended,
+            paused: suspended,
+            explicit_pause: false,
+            started,
+            previous: started,
+            window_sequence: 0,
+            #[cfg(target_arch = "wasm32")]
+            commands,
+            frame_bytes,
+        },
+    ))
+}
+struct Execution {
+    vm: Vm,
+    suspended: bool,
+    paused: bool,
+    explicit_pause: bool,
+    started: Instant,
+    previous: Instant,
+    window_sequence: u64,
+    frame_bytes: usize,
+    #[cfg(target_arch = "wasm32")]
+    commands: Receiver<Command>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn serve(
+    path: &Path,
+    suspended: bool,
+    options: SessionOptions,
+    services: Arc<ServiceContext>,
+    commands: Receiver<Command>,
+    ready: &SyncSender<Result<Arc<Shared>>>,
+) -> Result<()> {
+    let (shared, mut exec) = prepare(path, suspended, options, services)?;
     if ready.send(Ok(Arc::clone(&shared))).is_err() {
         return Ok(());
     }
-    let started = Instant::now();
-    let mut previous = started;
-    let mut events = Vec::new();
-    let mut window_sequence = 0;
-    let mut explicit_pause = false;
-    let mut paused = suspended;
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
         while !shared.services.is_cancelled() {
-            match commands.recv_timeout(Duration::from_millis(8)) {
-                Ok(Command::Input(input)) => {
-                    for event in &input {
-                        if let RuntimeEvent::WindowSuspended { suspended: value } = event {
-                            suspended = *value;
-                        }
-                    }
-                    events = input;
-                }
-                Ok(Command::Pause(value)) => explicit_pause = value,
+            let command = match commands.recv_timeout(Duration::from_millis(8)) {
+                Ok(c) => Some(c),
                 Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) => {}
-            }
+                Err(RecvTimeoutError::Timeout) => None,
+            };
             if shared.services.is_cancelled() {
                 break;
             }
-            let next_paused = explicit_pause || suspended;
-            if next_paused != paused {
-                vm.set_paused(next_paused).map_err(runtime)?;
-                paused = next_paused;
-            }
-            let now = Instant::now();
-            if !paused
-                && let Some(image) = vm
-                    .tick(now.saturating_duration_since(previous), &events)
-                    .map_err(runtime)?
-            {
-                if image.as_slice().len() != frame_bytes {
-                    return Err(runtime(Error::Invalid("ADV32 presentation frame size")));
-                }
-                let mut frame = shared.frame.lock().map_err(|_| invalid(abi::PANICKED))?;
-                if image.as_slice() != frame.pixels.as_slice() {
-                    frame.pixels = image;
-                    frame.generation += 1;
-                    frame.timestamp_ns =
-                        u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
-                }
-            }
-            events.clear();
-            while let Some(window) = vm.window_command() {
-                // Mobile hosts own one fixed game surface, not a movable client window.
-                #[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
-                if matches!(
-                    window,
-                    WindowCommand::SetVisibility(_) | WindowCommand::SetClientSize { .. }
-                ) {
-                    continue;
-                }
-                window_sequence += 1;
-                window_request(&shared.services, window_sequence, &window)?;
-            }
-            previous = now;
-            let mut state = shared.state.lock().map_err(|_| invalid(abi::PANICKED))?;
-            state.state = if vm.finished() {
-                abi::SESSION_FINISHED
-            } else if paused {
-                abi::SESSION_PAUSED
-            } else {
-                abi::SESSION_RUNNING
-            };
+            exec.step(&shared, command)?;
         }
-        vm.flush_pending_saves().map_err(runtime)
+        exec.vm.flush_pending_saves().map_err(runtime)
     }))
     .unwrap_or_else(|_| Err(invalid(abi::PANICKED)));
     if let Err(cause) = &result {
@@ -653,6 +672,135 @@ fn serve(
     result
 }
 
+impl Execution {
+    fn step(&mut self, shared: &Shared, command: Option<Command>) -> Result<()> {
+        let mut events = Vec::new();
+        match command {
+            Some(Command::Input(input)) => {
+                for event in &input {
+                    if let RuntimeEvent::WindowSuspended { suspended } = event {
+                        self.suspended = *suspended;
+                    }
+                }
+                events = input;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(Command::Pause(value)) => self.explicit_pause = value,
+            None => {}
+        }
+        let next_paused = self.explicit_pause || self.suspended;
+        if next_paused != self.paused {
+            self.vm.set_paused(next_paused).map_err(runtime)?;
+            self.paused = next_paused;
+        }
+        let now = Instant::now();
+        if !self.paused
+            && let Some(image) = self
+                .vm
+                .tick(now.saturating_duration_since(self.previous), &events)
+                .map_err(runtime)?
+        {
+            if image.as_slice().len() != self.frame_bytes {
+                return Err(runtime(Error::Invalid("ADV32 presentation frame size")));
+            }
+            let mut frame = shared.frame.lock().map_err(|_| invalid(abi::PANICKED))?;
+            if image.as_slice() != frame.pixels.as_slice() {
+                frame.pixels = image;
+                frame.generation += 1;
+                frame.timestamp_ns =
+                    u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            }
+        }
+
+        while let Some(window) = self.vm.window_command() {
+            // Mobile hosts own one fixed game surface, not a movable client window.
+            #[cfg(any(
+                target_os = "android",
+                target_os = "ios",
+                target_arch = "wasm32",
+                target_env = "ohos"
+            ))]
+            if matches!(
+                window,
+                WindowCommand::SetVisibility(_) | WindowCommand::SetClientSize { .. }
+            ) {
+                continue;
+            }
+            self.window_sequence += 1;
+            window_request(&shared.services, self.window_sequence, &window)?;
+        }
+        self.previous = now;
+        let mut state = shared.state.lock().map_err(|_| invalid(abi::PANICKED))?;
+        state.state = if self.vm.finished() {
+            abi::SESSION_FINISHED
+        } else if self.paused {
+            abi::SESSION_PAUSED
+        } else {
+            abi::SESSION_RUNNING
+        };
+        Ok(())
+    }
+}
+#[cfg(target_arch = "wasm32")]
+unsafe extern "C" fn advance(
+    raw: abi::Session,
+    _now: u64,
+    frame: *mut abi::FrameIdentity,
+    error: *mut abi::Error,
+) -> abi::Status {
+    boundary(error, || {
+        let session = unsafe { handle(raw) }?;
+        let output = unsafe { frame.as_mut() }.ok_or_else(|| invalid(abi::INVALID_ARGUMENT))?;
+        let shared = &session.shared;
+        if shared.services.is_cancelled() {
+            return Err(invalid(abi::CANCELLED));
+        }
+        let mut exec = session
+            .execution
+            .try_borrow_mut()
+            .map_err(|_| invalid(abi::INVALID_STATE))?;
+        // Drain the bounded input queue in order, then advance the VM once.
+        let mut events = Vec::new();
+        for Command::Input(batch) in exec.commands.try_iter().take(64) {
+            events.extend(batch);
+        }
+        let command = Some(Command::Input(events));
+        exec.step(shared, command)?;
+        *output = abi::FrameIdentity {
+            session_epoch: shared.services.session,
+            output_epoch: 1,
+            generation: shared
+                .frame
+                .lock()
+                .map_err(|_| invalid(abi::PANICKED))?
+                .generation,
+        };
+        Ok(())
+    })
+}
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+/// # Safety
+/// Pass a live session and a writable array of stereo frames.
+pub unsafe extern "C" fn shinki_adv32_pcm(
+    raw: abi::Session,
+    out: *mut f32,
+    frames: usize,
+) -> abi::Status {
+    boundary(ptr::null_mut(), || {
+        if frames > 65536 || out.is_null() || !out.is_aligned() {
+            return Err(invalid(abi::INVALID_ARGUMENT));
+        }
+        let session = unsafe { handle(raw) }?;
+        let mut exec = session
+            .execution
+            .try_borrow_mut()
+            .map_err(|_| invalid(abi::INVALID_STATE))?;
+        exec.vm
+            .render_pcm(unsafe { std::slice::from_raw_parts_mut(out, frames * 2) })
+            .map_err(runtime)
+    })
+}
 unsafe extern "C" fn input(
     session: abi::Session,
     events: *const abi::InputEvent,
@@ -709,10 +857,37 @@ unsafe extern "C" fn control(
             abi::CONTROL_RESUME => false,
             _ => return Err(invalid(abi::UNSUPPORTED)),
         };
-        session
-            .queue
-            .try_send(Command::Pause(paused))
-            .map_err(|_| invalid(abi::CAPACITY))
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            session
+                .queue
+                .try_send(Command::Pause(paused))
+                .map_err(|_| invalid(abi::CAPACITY))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            // The host stops pumping while paused. Apply this transition immediately.
+            let mut exec = session
+                .execution
+                .try_borrow_mut()
+                .map_err(|_| invalid(abi::INVALID_STATE))?;
+            exec.explicit_pause = paused;
+            let next = paused || exec.suspended;
+            exec.vm.set_paused(next).map_err(runtime)?;
+            exec.paused = next;
+            exec.previous = Instant::now();
+            session
+                .shared
+                .state
+                .lock()
+                .map_err(|_| invalid(abi::PANICKED))?
+                .state = if next {
+                abi::SESSION_PAUSED
+            } else {
+                abi::SESSION_RUNNING
+            };
+            Ok(())
+        }
     })
 }
 
@@ -798,7 +973,21 @@ unsafe extern "C" fn close(session: abi::Session, error: *mut abi::Error) -> abi
         }
         let session = unsafe { Box::from_raw(session.cast::<Handle>()) };
         session.shared.services.cancel();
-        session.thread.join().map_err(|_| invalid(abi::PANICKED))?
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            session.thread.join().map_err(|_| invalid(abi::PANICKED))?
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let result = session
+                .execution
+                .into_inner()
+                .vm
+                .flush_pending_saves()
+                .map_err(runtime);
+            session.shared.services.invalidate();
+            result
+        }
     })
 }
 
@@ -811,6 +1000,45 @@ unsafe extern "C" fn extension(
         return abi::INVALID_ARGUMENT;
     }
     unsafe { output.write(ptr::null()) };
+    let name = match unsafe { _name.as_slice(usize::MAX) } {
+        Ok(name) => name,
+        Err(status) => return status,
+    };
+    unsafe extern "C" fn set_paused(
+        session: abi::Session,
+        paused: u32,
+        error: *mut abi::Error,
+    ) -> abi::Status {
+        let cmd = match paused {
+            0 => abi::CONTROL_RESUME,
+            1 => abi::CONTROL_PAUSE,
+            _ => return abi::INVALID_ARGUMENT,
+        };
+        unsafe { control(session, cmd, error) }
+    }
+    const PAUSE: abi::SessionPauseV1 = abi::SessionPauseV1 {
+        header: abi::SessionPauseV1::HEADER,
+        set_paused: Some(set_paused),
+    };
+    const STANDARD: abi::StandardExtensions =
+        abi::standard_extensions!(Some(initialize), Some(probe), Some(control), Some(frame));
+    if let Some(table) = STANDARD.resolve(name, _version) {
+        unsafe { output.write(table) };
+        return abi::OK;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if name == abi::COOPERATIVE_PUMP_EXTENSION && _version == 1 {
+        static PUMP: abi::CooperativePumpV1 = abi::CooperativePumpV1 {
+            header: abi::CooperativePumpV1::HEADER,
+            advance: Some(advance),
+        };
+        unsafe { output.write(std::ptr::from_ref(&PUMP).cast()) };
+        return abi::OK;
+    }
+    if name == abi::SESSION_PAUSE_EXTENSION && _version == 1 {
+        unsafe { output.write(ptr::from_ref(&PAUSE).cast()) };
+        return abi::OK;
+    }
     #[cfg(all(target_os = "android", feature = "dynamic-plugin-export"))]
     {
         let limit = abi::ANDROID_CONTEXT_EXTENSION.len();
@@ -843,4 +1071,29 @@ unsafe extern "C" fn initialize_android_context(
     boundary(error, || unsafe {
         shinki_emu_sdk::android_audio::bind_context(java_vm, application)
     })
+}
+
+#[test]
+fn query_negotiates_v4_and_standard_services() {
+    let mut api = ptr::null();
+    assert_eq!(unsafe { adv32_query(4, &mut api) }, abi::OK);
+    let table = unsafe { api.as_ref() }.unwrap();
+    table.validate().unwrap();
+    let resolve = table.extension.unwrap();
+    for id in [
+        abi::DIAGNOSTICS_EXTENSION,
+        abi::CPU_FRAME_EXTENSION,
+        abi::PROBE_EXTENSION,
+        abi::SESSION_CONTROL_EXTENSION,
+        abi::SESSION_PAUSE_EXTENSION,
+    ] {
+        let mut service = ptr::null();
+        let name = abi::Bytes::from_static(id);
+        assert_eq!(unsafe { resolve(name, 1, &mut service) }, abi::OK);
+        assert!(!service.is_null());
+        assert_eq!(unsafe { resolve(name, 99, &mut service) }, abi::UNSUPPORTED);
+        assert!(service.is_null());
+    }
+    assert_eq!(unsafe { adv32_query(3, &mut api) }, abi::UNSUPPORTED);
+    assert!(api.is_null());
 }

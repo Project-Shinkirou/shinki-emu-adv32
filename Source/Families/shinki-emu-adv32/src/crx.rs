@@ -5,7 +5,7 @@ use crate::{
 };
 use flate2::read::ZlibDecoder;
 use image::RgbaImage;
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 use roukaku_media_core::{OwnedPixelBuffer, TextureFrame};
 use std::{
     io::{Cursor, Read},
@@ -19,7 +19,7 @@ pub(crate) struct Crx {
     pub(crate) y: i32,
     pub(crate) image: Arc<RgbaImage>,
     opaque: OnceLock<bool>,
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     texture: std::sync::OnceLock<TextureFrame>,
 }
 
@@ -30,19 +30,19 @@ impl Crx {
             y,
             image: Arc::new(image),
             opaque: OnceLock::new(),
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             texture: std::sync::OnceLock::new(),
         }
     }
 
     pub(crate) fn image_mut(&mut self) -> &mut RgbaImage {
         self.opaque.take();
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         self.texture.take();
         Arc::make_mut(&mut self.image)
     }
 
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     pub(crate) fn texture(&self) -> TextureFrame {
         self.texture
             .get_or_init(|| TextureFrame {

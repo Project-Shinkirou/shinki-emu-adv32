@@ -33,7 +33,7 @@ time = { workspace = true, features = ["local-offset"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_System_Diagnostics_Debug", "Win32_System_WindowsProgramming"] }
 
-[target.'cfg(not(target_env = "ohos"))'.dependencies]
+[target.'cfg(not(any(target_env = "ohos", target_arch = "wasm32")))'.dependencies]
 shinki-emu-sdk = { workspace = true, features = ["device-audio", "gpu-render"] }
 roukaku-platform.workspace = true
 tracing.workspace = true
