@@ -232,7 +232,7 @@ fn descriptor() -> abi::Descriptor {
                 .unwrap_or(env!("CARGO_PKG_VERSION"))
                 .as_bytes(),
         ),
-        capabilities: abi::CAP_CPU_SURFACE | abi::CAP_RENDER_EXTENT,
+        behavior: Some(abi::behaviors!(abi::CAP_CPU_SURFACE => 1, abi::CAP_RENDER_EXTENT => 1)),
         formats: FORMATS.as_ptr(),
         format_count: FORMATS.len(),
         configuration: CONFIGURATION.as_ptr(),
@@ -369,7 +369,7 @@ unsafe extern "C" fn open(
         let descriptor = descriptor();
         descriptor
             .render
-            .validate_request(descriptor.capabilities, request.render_extent)
+            .validate_request(unsafe { descriptor.supports(abi::CAP_RENDER_EXTENT, 1) }.map_err(invalid)?, request.render_extent)
             .map_err(invalid)?;
         let config = unsafe { config_entries(descriptor, request) }.map_err(invalid)?;
         #[cfg(not(target_env = "ohos"))]
@@ -800,6 +800,14 @@ unsafe extern "C" fn close(session: abi::Session, error: *mut abi::Error) -> abi
 }
 
 unsafe extern "C" fn extension(
+    name: abi::Bytes,
+    version: u32,
+    output: *mut *const std::ffi::c_void,
+) -> abi::Status {
+    unsafe { abi::extensions_v1(resolve_v1, name, version, output) }
+}
+
+unsafe extern "C" fn resolve_v1(
     name: abi::Bytes,
     version: u32,
     output: *mut *const c_void,
