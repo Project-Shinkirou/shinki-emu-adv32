@@ -58,7 +58,7 @@ def install(p, folder):
     p.mouse.click(1182, 113)
     p.wait_for_timeout(1300)
     p.wait_for_function(
-        """async()=>new Map(await (await import('./storage.js')).state('cores-v4-layout2')||[]).has('shinki.emu.adv32')""",
+        """async()=>new Map(await (await import('./storage.js')).state('cores-v4-layout2-portable-v1')||[]).has('shinki.emu.adv32')""",
         timeout=30000,
     )
     p.mouse.click(38, 56)

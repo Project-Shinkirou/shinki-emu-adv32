@@ -11,8 +11,8 @@ the wasm32-unknown-emscripten target and Emscripten 6.0.6.
     python web/build.py
 
 Package web/web.json and web/out with Manager Platforms/Web/web.py.
-Use a local v3 catalog and a Manager with portable PCM receipts, such as
-`13e13bb11a370c15e759c7e6aee0a2be8c4056dd`. Manager 0.6.3 lacks the
+Use a local v3 catalog with the reviewed browser-portable-v1 variant and a Manager with portable PCM receipts, such as
+`7af2ec8b041349b5e312a787e1b9104527b15956`. Manager 0.6.3 lacks the
 required audioClock v1. A normal open requires 48 kHz and consumption
 feedback. An incompatible host fails during open. No layout 1 fallback.
 

@@ -329,8 +329,75 @@ jobs:
     with:
       version: ${{ needs.release-inputs.outputs.version }}
 
+  web:
+    needs: release-inputs
+    if: needs.release-inputs.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      COREKIT_REV: 96aa17b2126d573e15929d0a2b1add17d566d0c5
+      MANAGER_REV: 7af2ec8b041349b5e312a787e1b9104527b15956
+      ROUKAKU_REV: 7acb79146ca0bfb382a76563007caee5481ec491
+      TARGET: wasm32-unknown-emscripten
+      CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: ADV32
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Project-Shinkirou/ShinkiEMU-CoreKit
+          ref: ${{ env.COREKIT_REV }}
+          path: CoreKit
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: Project-Shinkirou/ShinkiEMU
+          ref: ${{ env.MANAGER_REV }}
+          path: Manager
+          persist-credentials: false
+          sparse-checkout: Platforms/Web
+      - name: Resolve the portable target and build the actual Worker library
+        shell: bash
+        run: |
+          test "$(git -C ADV32 rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C Manager rev-parse HEAD)" = "$MANAGER_REV"
+          test "$(git -C CoreKit rev-parse HEAD)" = "$COREKIT_REV"
+          test "$(jq -r .version ADV32/web/web.json)" = "$GITHUB_REF_NAME"
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup target add "$TARGET" --toolchain stable
+          python3 -B ADV32/web/check-resolve.py "$ROUKAKU_REV"
+          git init -q emsdk
+          git -C emsdk fetch --depth=1 https://github.com/emscripten-core/emsdk.git 9981799f744be74ac67b1c1813ff172f63be0630
+          git -C emsdk checkout -q --detach FETCH_HEAD
+          emsdk/emsdk install 6.0.6
+          emsdk/emsdk activate 6.0.6
+          source emsdk/emsdk_env.sh
+          python3 -B ADV32/web/build.py
+      - name: Verify Manager bundle and stage the tagged release receipt
+        shell: bash
+        run: |
+          PYTHONPATH=Manager/Platforms/Web python3 -B - <<'PY'
+          import web
+          from pathlib import Path
+          repo = Path('ADV32').resolve()
+          web.package_core(repo, repo/'web/web.json', repo/'web/out', Path.cwd(), 'http://127.0.0.1')
+          PY
+          python3 -B CoreKit/tools/core-ci/stage_web.py \
+            --source ADV32 --repo "https://github.com/$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+            --target "$TARGET" --plugin shinki.emu.adv32 --version "$GITHUB_REF_NAME" \
+            --bundle v2/shinki.emu.adv32-web.zip --output staged-web
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: standalone-shinki.emu.adv32-${{ env.TARGET }}
+          path: staged-web/
+          if-no-files-found: error
+          overwrite: true
+
   publish:
-    needs: [release-inputs, native, ios, ohos]
+    needs: [release-inputs, native, ios, ohos, web]
     if: github.repository_owner == 'Project-Shinkirou' && needs.release-inputs.outputs.version != ''
     permissions:
       contents: write
@@ -339,5 +406,5 @@ jobs:
     with:
       corekit-rev: 96aa17b2126d573e15929d0a2b1add17d566d0c5
       plugin-id: shinki.emu.adv32
-      targets: '["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","x86_64-apple-darwin","aarch64-apple-darwin","aarch64-linux-android","x86_64-linux-android","aarch64-apple-ios","aarch64-unknown-linux-ohos"]'
+      targets: '["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","x86_64-apple-darwin","aarch64-apple-darwin","aarch64-linux-android","x86_64-linux-android","aarch64-apple-ios","aarch64-unknown-linux-ohos","wasm32-unknown-emscripten"]'
       artifact-pattern: standalone-shinki.emu.adv32-*
