@@ -12,6 +12,7 @@ dynamic-plugin-export = []
 video = ["shinki-emu-sdk/video"]
 
 [dependencies]
+roukaku-legacy-media = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "516e7924c07cf6770777b18c5eee02f944492f02" }
 encoding_rs.workspace = true
 flate2.workspace = true
 fontdb.workspace = true
@@ -25,7 +26,7 @@ roukaku-media-core.workspace = true
 roukaku-text.workspace = true
 rustfft.workspace = true
 shinki-emu-abi = { workspace = true, features = ["diagnostic-bridge"] }
-shinki-emu-sdk = { workspace = true, features = ["runtime", "image", "text", "audio"] }
+shinki-emu-sdk = { workspace = true, features = ["storage", "runtime", "image", "text", "audio", "resources"] }
 tempfile.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["local-offset"] }

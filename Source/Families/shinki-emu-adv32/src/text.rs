@@ -7,12 +7,11 @@ use crate::{
 use encoding_rs::{Encoding, GBK};
 use image::{Pixel, Rgba};
 use lru::LruCache;
-use roukaku_core::Hash256;
 use roukaku_media_core::{GlyphBitmapFormat, MediaError};
 use roukaku_text::{
     CosmicTextLayoutProvider, FontBindingContext, LayoutConstraint, OpenTypeFeature,
     OverflowPolicy, PackagedFont, TextDirection, TextLayoutConfig, TextLayoutRequest,
-    TextLayoutResult, TextRun, WrapPolicy, font_unicode_coverage,
+    TextLayoutResult, TextRun, WrapPolicy,
 };
 #[cfg(any(not(any(target_env = "ohos", target_arch = "wasm32")), test))]
 use shinki_emu_sdk::TextScene;
@@ -99,18 +98,17 @@ fn font_from_face(
         })
         .flatten()
         .ok_or(Error::Invalid("ADV32 font data"))?;
-    Ok(Arc::new(PackagedFont {
-        asset_id: "asset:/font/adv32/primary".into(),
-        family,
+    shinki_emu_sdk::packaged_font(
+        "asset:/font/adv32/primary",
+        &family,
         face_index,
-        hash: Hash256::from_sha256(&bytes),
-        license_id: license.into(),
-        subset: None,
-        coverage: font_unicode_coverage(&bytes, face_index).map_err(text_error)?,
-        targets: vec!["adv32".into()],
-        profiles: vec!["adv32".into()],
+        license,
+        "adv32",
+        "adv32",
         bytes,
-    }))
+    )
+    .map(Arc::new)
+    .map_err(text_error)
 }
 
 pub(crate) fn cell_width(character: char, size: u16, encoding: &'static Encoding) -> u16 {
@@ -276,18 +274,8 @@ fn new_provider(
     ]
     .into_iter()
     .map(|(family, id, bytes)| {
-        Ok(PackagedFont {
-            asset_id: id.into(),
-            family: family.into(),
-            face_index: 0,
-            hash: Hash256::from_sha256(bytes),
-            license_id: "OFL-1.1".into(),
-            subset: None,
-            coverage: font_unicode_coverage(bytes, 0).map_err(text_error)?,
-            targets: vec!["adv32".into()],
-            profiles: vec!["adv32".into()],
-            bytes: bytes.to_vec(),
-        })
+        shinki_emu_sdk::packaged_font(id, family, 0, "OFL-1.1", "adv32", "adv32", bytes.to_vec())
+            .map_err(text_error)
     })
     .collect::<Result<Vec<_>>>()?;
     if let Some(font) = font {

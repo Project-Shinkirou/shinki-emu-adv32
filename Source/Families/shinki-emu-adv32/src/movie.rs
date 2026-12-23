@@ -244,10 +244,8 @@ impl Movie {
                                 {
                                     continue;
                                 }
-                                let mut bytes = bgra8.as_ref().to_vec();
-                                for pixel in bytes.as_chunks_mut::<4>().0 {
-                                    pixel.swap(0, 2);
-                                }
+                                let bytes =
+                                    roukaku_legacy_media::frames::rgba_from_bgra(bgra8.as_ref());
                                 self.bytes += bytes.len();
                                 let frame = RgbaImage::from_raw(packet.width, packet.height, bytes)
                                     .ok_or(Error::Invalid("ADV32 movie raster"))?;
@@ -273,8 +271,11 @@ impl Movie {
         } else {
             (None, true, true)
         };
-        let video_room =
-            self.video.len() + BATCH <= MAX_VIDEO_FRAMES && self.bytes < MAX_VIDEO_BYTES;
+        let video_room = shinki_emu_sdk::video::batch_fits(
+            (self.video.len(), self.bytes),
+            (MAX_VIDEO_FRAMES, MAX_VIDEO_BYTES),
+            (BATCH, 1),
+        );
         let audio_needs_data = self.has_audio && audio_drained;
         if self.opened
             && !self.pending
@@ -293,8 +294,12 @@ impl Movie {
             self.clock = self.clock.max(position);
         }
         if self.opened
-            && (!self.has_audio && (!self.video.is_empty() || self.eof)
-                || self.eof && audio_drained)
+            && roukaku_legacy_media::timing::use_wall_time(
+                self.has_audio,
+                !self.video.is_empty(),
+                self.eof,
+                audio_drained,
+            )
         {
             self.clock = self.clock.saturating_add(elapsed);
         }
@@ -342,17 +347,15 @@ impl Movie {
 }
 
 fn align_audio_pts(next_frame: &mut Option<u64>, pts_us: u64, frames: u32) -> Result<u64> {
-    let timestamp = (u128::from(pts_us) * u128::from(MIX_RATE) + 500_000) / 1_000_000;
-    let timestamp = timestamp as u64;
-    // MPEG program streams can repeat or skip one audio frame's timestamp.
-    // Use the decoded sample count across that jitter and keep longer gaps.
-    let start = next_frame
-        .filter(|expected| expected.abs_diff(timestamp) <= u64::from(frames) + 1)
-        .unwrap_or(timestamp);
-    let aligned = u64::try_from(u128::from(start) * 1_000_000 / u128::from(MIX_RATE))
-        .map_err(|_| Error::Invalid("ADV32 movie audio timestamp"))?;
-    *next_frame = start.checked_add(u64::from(frames));
-    Ok(aligned)
+    // ADV32 accepts one packet of MPEG timestamp jitter.
+    roukaku_legacy_media::timing::align_pts(
+        next_frame,
+        pts_us,
+        frames,
+        MIX_RATE,
+        u64::from(frames) + 1,
+    )
+    .ok_or(Error::Invalid("ADV32 movie audio timestamp"))
 }
 
 pub(crate) fn movie_error(error: impl std::fmt::Display) -> Error {

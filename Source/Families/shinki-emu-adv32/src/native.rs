@@ -29,7 +29,6 @@ use std::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    sync::mpsc::RecvTimeoutError,
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -667,16 +666,10 @@ fn serve(
         return Ok(());
     }
     let result = catch_unwind(AssertUnwindSafe(|| -> Result<()> {
-        while !shared.services.is_cancelled() {
-            let command = match commands.recv_timeout(Duration::from_millis(8)) {
-                Ok(c) => Some(c),
-                Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) => None,
-            };
-            if shared.services.is_cancelled() {
-                break;
-            }
-            exec.step(&shared, command)?;
+        let mut pump =
+            shinki_emu_sdk::native::pump::CommandPump::new(commands, Duration::from_millis(8));
+        while let Some(tick) = pump.next_tick(|| shared.services.is_cancelled()) {
+            exec.step(&shared, tick.command)?;
         }
         exec.vm.flush_pending_saves().map_err(runtime)
     }))
@@ -936,29 +929,13 @@ unsafe extern "C" fn frame(
             output_epoch: 1,
             generation: frame.generation,
         };
-        *output = abi::FrameSurface {
-            state: abi::FRAME_PENDING,
-            reserved: 0,
+        *output = abi::FrameSurface::snapshot(
+            after,
             identity,
-            timestamp_ns: frame.timestamp_ns,
-            info: shared.surface,
-            cpu: abi::CpuLease {
-                pixels: abi::Bytes::EMPTY,
-                owner: ptr::null_mut(),
-                release: None,
-            },
-        };
-        if frame.generation == 0 {
-            return Ok(());
-        }
-        if after == identity {
-            output.state = abi::FRAME_UNCHANGED;
-        } else if let Some(lease) =
-            lease_cpu(&frame.pixels, &shared.leases, OwnedPixelBuffer::as_slice)
-        {
-            output.state = abi::FRAME_READY;
-            output.cpu = lease;
-        }
+            shared.surface,
+            frame.timestamp_ns,
+            || lease_cpu(&frame.pixels, &shared.leases, OwnedPixelBuffer::as_slice),
+        );
         Ok(())
     })
 }

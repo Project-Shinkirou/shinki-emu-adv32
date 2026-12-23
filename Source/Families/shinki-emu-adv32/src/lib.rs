@@ -2,8 +2,6 @@
 
 mod animation;
 mod archive;
-#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
-mod asset_filter;
 mod audio;
 mod authorization;
 mod binary;

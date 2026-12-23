@@ -15,17 +15,15 @@ const MAX_GRAPHIC_BYTES: usize = 64 * 1024 * 1024;
 const CACHE_BYTES: usize = 96 * 1024 * 1024;
 
 pub(crate) struct GraphicsCache {
-    images: LruCache<String, Arc<Crx>>,
+    images: shinki_emu_sdk::ResourceCache<String, Arc<Crx>>,
     archives: LruCache<PathBuf, Archive>,
-    bytes: usize,
 }
 
 impl Default for GraphicsCache {
     fn default() -> Self {
         Self {
-            images: LruCache::new(NonZeroUsize::new(128).expect("image cache capacity")),
+            images: shinki_emu_sdk::ResourceCache::new(128, CACHE_BYTES),
             archives: LruCache::new(NonZeroUsize::new(16).expect("archive cache capacity")),
-            bytes: 0,
         }
     }
 }
@@ -38,16 +36,7 @@ impl GraphicsCache {
         }
         let image = load(game, name, &mut self.archives)?;
         let size = image.image.as_raw().len();
-        if size <= CACHE_BYTES {
-            while self.bytes > CACHE_BYTES - size {
-                let (_, image) = self.images.pop_lru().expect("image cache accounting");
-                self.bytes -= image.image.as_raw().len();
-            }
-            if let Some((_, image)) = self.images.push(key, image.clone()) {
-                self.bytes -= image.image.as_raw().len();
-            }
-            self.bytes += size;
-        }
+        self.images.insert(key, image.clone(), size);
         Ok(image)
     }
 }

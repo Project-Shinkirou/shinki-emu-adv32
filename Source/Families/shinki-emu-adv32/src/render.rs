@@ -608,11 +608,8 @@ mod hardware {
                 sources.extend([None, None]);
             }
             debug_assert!(position <= tail);
-            let original_len = commands.len();
-            self.residency
-                .prepare_with_sources(&mut commands, &sources)
-                .map_err(render_error)?;
-            crate::asset_filter::register(&self.output, mapping, &mut commands, original_len)
+            self.output
+                .prepare_sprites(&mut self.residency, mapping, &mut commands, &sources)
                 .map_err(render_error)?;
             let sequence = self.next_sequence()?;
             let pixels = self

@@ -12,7 +12,6 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -622,10 +621,7 @@ impl Saves {
             .parent()
             .ok_or(Error::Invalid("ADV32 save directory"))?;
         ensure_save_directory(parent)?;
-        let mut staged = tempfile::NamedTempFile::new_in(parent)?;
-        staged.write_all(data)?;
-        staged.as_file().sync_all()?;
-        staged.persist(path).map_err(|error| error.error)?;
+        shinki_emu_sdk::storage::replace_file(path, data, None)?;
         #[cfg(target_arch = "wasm32")]
         crate::portable::commit(path)?;
         self.persisted_system.clone_from(&self.system);
@@ -674,9 +670,7 @@ impl Saves {
                 Cow::Owned(directory.join(name))
             }
         };
-        let mut staged = tempfile::NamedTempFile::new_in(directory)?;
-        staged.write_all(&bytes)?;
-        staged.as_file().sync_all()?;
+        let staged = shinki_emu_sdk::storage::stage_bytes(directory, &bytes, None)?;
 
         if self.layout.classic.is_none() {
             let picture =
@@ -705,6 +699,7 @@ impl Saves {
                 // Exclusive create preserves the original no-overwrite contract.
                 #[cfg(target_arch = "wasm32")]
                 {
+                    use std::io::Write;
                     let mut destination = fs::File::create_new(&path)?;
                     if let Err(error) = destination.write_all(&bytes) {
                         drop(destination);
@@ -732,12 +727,11 @@ impl Saves {
             .ok_or(Error::Unsupported("original ADV32 save namespace"))?;
         let bytes = self.encode_slot(snapshot)?;
         ensure_save_directory(&self.directory)?;
-        let mut staged = tempfile::NamedTempFile::new_in(&self.directory)?;
-        staged.write_all(&bytes)?;
-        staged.as_file().sync_all()?;
-        staged
-            .persist(self.directory.join(format!("PRE{namespace}{slot:02}.dat")))
-            .map_err(|error| error.error)?;
+        shinki_emu_sdk::storage::replace_file(
+            &self.directory.join(format!("PRE{namespace}{slot:02}.dat")),
+            &bytes,
+            None,
+        )?;
         #[cfg(target_arch = "wasm32")]
         crate::portable::commit(&self.directory.join(format!("PRE{namespace}{slot:02}.dat")))?;
         Ok(())
