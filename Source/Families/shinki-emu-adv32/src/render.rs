@@ -1,17 +1,17 @@
 use crate::{crx::Crx, text::Text};
 use image::{Rgba, RgbaImage};
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 use roukaku_media_core::BlendMode;
 use roukaku_media_core::{RectI, SceneCommand};
 use shinki_emu_sdk::StageCanvas;
 
 pub(crate) enum Canvas {
     Raster(Raster),
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     Scene(Scene),
 }
 
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 pub(crate) struct Scene {
     extent: (u32, u32),
     commands: Vec<SceneCommand>,
@@ -38,7 +38,7 @@ impl Canvas {
 
     pub(crate) fn for_output(mapping: StageCanvas, _gpu: bool) -> Self {
         let logical = mapping.logical();
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         if _gpu {
             return Self::Scene(Scene {
                 extent: (logical.width, logical.height),
@@ -59,7 +59,7 @@ impl Canvas {
                 Some(mapping) => (mapping.logical().width, mapping.logical().height),
                 None => raster.image.dimensions(),
             },
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             Self::Scene(scene) => scene.extent,
         }
     }
@@ -74,7 +74,7 @@ impl Canvas {
                 assert!(!raster.physical, "native pixel effects precede text");
                 &mut raster.image
             }
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             Self::Scene(_) => unreachable!("CPU pixel effect must select the raster canvas"),
         }
     }
@@ -85,7 +85,7 @@ impl Canvas {
                 raster.promote();
                 (&mut raster.image, raster.presentation)
             }
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             Self::Scene(_) => unreachable!("GPU text must be queued"),
         }
     }
@@ -128,7 +128,7 @@ impl Canvas {
         destination: RectI,
         opacity: f32,
     ) -> bool {
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         if let Self::Scene(scene) = self {
             if destination.width != 0 && destination.height != 0 && opacity > 0.0 {
                 scene.commands.push(SceneCommand::Texture {
@@ -147,7 +147,7 @@ impl Canvas {
 
     #[allow(unused_variables)]
     pub(crate) fn queue(&mut self, command: SceneCommand) -> bool {
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         if let Self::Scene(scene) = self {
             scene.commands.push(command);
             scene.sources.push(None);
@@ -158,7 +158,7 @@ impl Canvas {
 
     #[allow(unused_variables)]
     pub(crate) fn queue_text(&mut self, text: &Text) -> bool {
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         if let Self::Scene(scene) = self {
             scene.text.push((scene.commands.len(), text.clone()));
             return true;
@@ -266,10 +266,10 @@ impl RasterAxis {
     }
 }
 
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 pub(crate) use hardware::GpuCompositor;
 
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 mod hardware {
     use super::*;
     use crate::{Error, Result};
@@ -717,7 +717,7 @@ mod hardware {
     }
 }
 
-#[cfg(all(test, not(target_env = "ohos")))]
+#[cfg(all(test, not(any(target_env = "ohos", target_arch = "wasm32"))))]
 mod tests {
     use super::*;
 

@@ -5,11 +5,14 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
-    fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
+#[cfg(target_arch = "wasm32")]
+use crate::portable::Asset as File;
+#[cfg(not(target_arch = "wasm32"))]
+use std::fs::File;
 const MAX_ENTRIES: usize = 65536;
 
 #[derive(Clone, Copy)]
@@ -28,7 +31,10 @@ pub(crate) struct Archive {
 impl Archive {
     pub(crate) fn open(path: &Path) -> Result<Self> {
         let mut file = File::open(path)?;
+        #[cfg(not(target_arch = "wasm32"))]
         let length = file.metadata()?.len();
+        #[cfg(target_arch = "wasm32")]
+        let length = file.len();
         let mut header = [0; 16];
         file.read_exact(&mut header)?;
         let mut archive = Self {
@@ -132,7 +138,10 @@ impl Archive {
             return Err(Error::Invalid("ADV32 archive member length"));
         }
         let mut file = File::open(&self.file)?;
+        #[cfg(not(target_arch = "wasm32"))]
         let length = file.metadata()?.len();
+        #[cfg(target_arch = "wasm32")]
+        let length = file.len();
         read_range(&mut file, span.offset, span.size as usize, length)
     }
 }

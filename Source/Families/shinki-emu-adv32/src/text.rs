@@ -14,7 +14,7 @@ use roukaku_text::{
     OverflowPolicy, PackagedFont, TextDirection, TextLayoutConfig, TextLayoutRequest,
     TextLayoutResult, TextRun, WrapPolicy, font_unicode_coverage,
 };
-#[cfg(any(not(target_env = "ohos"), test))]
+#[cfg(any(not(any(target_env = "ohos", target_arch = "wasm32")), test))]
 use shinki_emu_sdk::TextScene;
 use shinki_emu_sdk::{TextOutline, TextSceneLayout};
 use std::{collections::BTreeMap, num::NonZeroUsize, path::Path, sync::Arc};
@@ -258,7 +258,7 @@ impl Text {
     }
 }
 
-#[cfg(any(not(target_env = "ohos"), test))]
+#[cfg(any(not(any(target_env = "ohos", target_arch = "wasm32")), test))]
 pub(crate) fn new_scene(
     encoding: &'static Encoding,
     font: Option<&PackagedFont>,
@@ -351,7 +351,7 @@ impl TextPainter {
         }
     }
 
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     pub(crate) fn font(&self) -> Option<Arc<PackagedFont>> {
         self.font.clone()
     }
@@ -571,7 +571,7 @@ mod tests {
         let mut painter = TextPainter::new(SHIFT_JIS, None);
         let finish = |canvas| match canvas {
             Canvas::Raster(raster) => raster.into_image(),
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             Canvas::Scene(_) => unreachable!(),
         };
         let mut native = Canvas::new(128, 64);

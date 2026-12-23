@@ -14,7 +14,7 @@ use kira::{
         static_sound::{StaticSoundData, StaticSoundHandle},
     },
 };
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 use roukaku_platform::AudioWakeRegistration;
 #[cfg(target_env = "ohos")]
 use shinki_emu_sdk::runtime::{AudioSink, OhosAudioOutput, PcmFormat, PcmFormatSpec};
@@ -25,9 +25,14 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU8, Ordering},
-        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
+        mpsc::{Receiver, SyncSender, sync_channel},
     },
-    thread::{self, JoinHandle},
+    thread::JoinHandle,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    sync::mpsc::TrySendError,
+    thread,
     time::{Duration, Instant},
 };
 
@@ -57,8 +62,14 @@ pub(crate) struct Audio {
     commands: SyncSender<Command>,
     active: BTreeMap<u8, Arc<SoundProgress>>,
     voice_archive: Option<Archive>,
+    #[cfg(target_arch = "wasm32")]
+    mixer: AudioManager<MixerBackend>,
+    #[cfg(target_arch = "wasm32")]
+    sounds: BTreeMap<u8, MixedSound>,
+    #[cfg(target_arch = "wasm32")]
+    receive: Receiver<Command>,
     worker: Option<JoinHandle<Result<()>>>,
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     wake: AudioWakeRegistration,
     #[cfg(target_env = "ohos")]
     sink: Arc<OhosAudioOutput>,
@@ -67,59 +78,74 @@ pub(crate) struct Audio {
 }
 
 impl Audio {
-    pub(crate) fn open(#[cfg(not(target_env = "ohos"))] null_audio: bool) -> Result<Self> {
+    pub(crate) fn open(
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))] null_audio: bool,
+    ) -> Result<Self> {
         #[cfg(target_env = "ohos")]
         let sink = Arc::new(OhosAudioOutput::default());
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         let wake = AudioWakeRegistration::default();
         let stop = Arc::new(AtomicBool::new(false));
         let paused = Arc::new(AtomicBool::new(false));
         #[cfg(feature = "video")]
         let movie = Arc::new(Mutex::new(None));
         let (commands, receive) = sync_channel(32);
-        let (ready, wait) = sync_channel(1);
+        #[cfg(not(target_arch = "wasm32"))]
         let worker = {
-            #[cfg(target_env = "ohos")]
-            let sink = sink.clone();
-            #[cfg(not(target_env = "ohos"))]
-            let wake = wake.clone();
-            let stop = stop.clone();
-            let paused = paused.clone();
-            #[cfg(feature = "video")]
-            let movie = movie.clone();
-            thread::Builder::new()
-                .name("adv32-audio".into())
-                .spawn(move || {
-                    run(
-                        #[cfg(target_env = "ohos")]
-                        sink,
-                        #[cfg(not(target_env = "ohos"))]
-                        null_audio,
-                        #[cfg(not(target_env = "ohos"))]
-                        wake,
-                        &stop,
-                        &paused,
-                        &receive,
-                        &ready,
-                        #[cfg(feature = "video")]
-                        &movie,
-                    )
-                })?
-        };
-        if wait.recv().is_err() {
+            let (ready, wait) = sync_channel(1);
+            let worker = {
+                #[cfg(target_env = "ohos")]
+                let sink = sink.clone();
+                #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
+                let wake = wake.clone();
+                let stop = stop.clone();
+                let paused = paused.clone();
+                #[cfg(feature = "video")]
+                let movie = movie.clone();
+                thread::Builder::new()
+                    .name("adv32-audio".into())
+                    .spawn(move || {
+                        run(
+                            #[cfg(target_env = "ohos")]
+                            sink,
+                            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
+                            null_audio,
+                            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
+                            wake,
+                            &stop,
+                            &paused,
+                            &receive,
+                            &ready,
+                            #[cfg(feature = "video")]
+                            &movie,
+                        )
+                    })?
+            };
+            if wait.recv().is_err() {
+                worker
+                    .join()
+                    .map_err(|_| Error::Audio("device worker panicked".into()))??;
+                return Err(Error::Audio("device worker exited during startup".into()));
+            }
             worker
-                .join()
-                .map_err(|_| Error::Audio("device worker panicked".into()))??;
-            return Err(Error::Audio("device worker exited during startup".into()));
-        }
+        };
         Ok(Self {
             stop,
             paused,
             commands,
             active: BTreeMap::new(),
             voice_archive: None,
+            #[cfg(not(target_arch = "wasm32"))]
             worker: Some(worker),
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(target_arch = "wasm32")]
+            worker: None,
+            #[cfg(target_arch = "wasm32")]
+            receive,
+            #[cfg(target_arch = "wasm32")]
+            mixer: AudioManager::new(AudioManagerSettings::default()).map_err(audio_error)?,
+            #[cfg(target_arch = "wasm32")]
+            sounds: BTreeMap::new(),
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             wake,
             #[cfg(target_env = "ohos")]
             sink,
@@ -219,6 +245,33 @@ impl Audio {
         Ok(())
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn render(
+        &mut self,
+        samples: &mut [f32],
+    ) -> Result<Option<crate::portable::Receipt>> {
+        mix(
+            &mut self.mixer,
+            &mut self.sounds,
+            &self.receive,
+            &self.paused,
+            samples,
+        )?;
+        #[cfg(feature = "video")]
+        if !self.paused.load(Ordering::Acquire)
+            && let Some(track) = self.movie.lock().map_err(audio_error)?.clone()
+        {
+            return Ok(Some((Arc::downgrade(&track), track.mix(samples)?)));
+        }
+        Ok(None)
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn send(&mut self, command: Command) -> Result<()> {
+        self.commands
+            .try_send(command)
+            .map_err(|_| Error::Audio("browser command queue full".into()))
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     fn send(&mut self, mut command: Command) -> Result<()> {
         self.check()?;
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -245,7 +298,7 @@ impl Audio {
             return Ok(());
         };
         self.stop.store(true, Ordering::Release);
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         self.wake.notify();
         #[cfg(target_env = "ohos")]
         let cancel = self.sink.cancel();
@@ -364,10 +417,108 @@ impl Backend for MixerBackend {
     }
 }
 
+fn mix(
+    mixer: &mut AudioManager<MixerBackend>,
+    sounds: &mut BTreeMap<u8, MixedSound>,
+    commands: &Receiver<Command>,
+    paused: &AtomicBool,
+    samples: &mut [f32],
+) -> Result<()> {
+    for command in commands.try_iter().take(32) {
+        let (channel, replacement) = match command {
+            Command::Play(channel, sound, active) => (channel, Some((sound, active))),
+            Command::Stop(channel) => (channel, None),
+            Command::Fade(channel, duration) => {
+                if let Some(sound) = sounds.get_mut(&channel) {
+                    sound.handle.stop(Tween {
+                        duration,
+                        ..Tween::default()
+                    });
+                }
+                continue;
+            }
+            Command::Pause(channel, paused) => {
+                if let Some(sound) = sounds.get_mut(&channel) {
+                    if paused {
+                        sound.handle.pause(Tween::default());
+                    } else {
+                        sound.handle.resume(Tween::default());
+                    }
+                }
+                continue;
+            }
+            Command::Seek(channel, percent) => {
+                if let Some(sound) = sounds.get_mut(&channel) {
+                    sound
+                        .handle
+                        .seek_to(sound.duration * f64::from(percent) / 100.0);
+                    sound.handle.resume(Tween::default());
+                }
+                continue;
+            }
+            Command::Volume(channel, gain) => {
+                if let Some(sound) = sounds.get_mut(&channel) {
+                    sound.handle.set_volume(decibels(gain), Tween::default());
+                }
+                continue;
+            }
+            Command::Pan(channel, pan) => {
+                if let Some(sound) = sounds.get_mut(&channel) {
+                    sound.handle.set_panning(Panning(pan), Tween::default());
+                }
+                continue;
+            }
+        };
+        if let Some(mut current) = sounds.remove(&channel) {
+            current.handle.stop(Tween::default());
+            current.active.playing.store(false, Ordering::Release);
+        }
+        if let Some((sound, active)) = replacement {
+            let duration = sound.duration().as_secs_f64();
+            let handle = mixer.play(sound).map_err(audio_error)?;
+            sounds.insert(
+                channel,
+                MixedSound {
+                    handle,
+                    active,
+                    duration,
+                },
+            );
+        }
+    }
+    samples.fill(0.0);
+    let active = !paused.load(Ordering::Acquire);
+    if active {
+        let renderer = mixer
+            .backend_mut()
+            .0
+            .as_mut()
+            .ok_or_else(|| Error::Audio("mixer renderer unavailable".into()))?;
+        renderer.on_start_processing();
+        renderer.process(samples, CHANNELS);
+        sounds.retain(|channel, sound| {
+            let state = sound.handle.state();
+            if *channel == 0 && sound.duration > 0.0 {
+                let percent = 100.0 * sound.handle.position() / sound.duration;
+                sound
+                    .active
+                    .percent
+                    .store(percent.clamp(0.0, 100.0) as u8, Ordering::Relaxed);
+            }
+            sound.active.playing.store(
+                !matches!(state, PlaybackState::Paused | PlaybackState::Stopped),
+                Ordering::Release,
+            );
+            state != PlaybackState::Stopped
+        });
+    }
+    Ok(())
+}
+#[cfg(not(target_arch = "wasm32"))]
 fn run(
     #[cfg(target_env = "ohos")] sink: Arc<OhosAudioOutput>,
-    #[cfg(not(target_env = "ohos"))] null_audio: bool,
-    #[cfg(not(target_env = "ohos"))] wake: AudioWakeRegistration,
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))] null_audio: bool,
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))] wake: AudioWakeRegistration,
     stop: &AtomicBool,
     paused: &AtomicBool,
     commands: &Receiver<Command>,
@@ -381,7 +532,7 @@ fn run(
         format: PcmFormat::F32,
     })
     .map_err(audio_error)?;
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     let mut device = if null_audio {
         shinki_emu_sdk::NativeAudioOutput::open_null()
     } else {
@@ -397,94 +548,9 @@ fn run(
     }
     let mut samples = vec![0.0; 512 * usize::from(CHANNELS)];
     while !stop.load(Ordering::Acquire) {
-        for command in commands.try_iter().take(32) {
-            let (channel, replacement) = match command {
-                Command::Play(channel, sound, active) => (channel, Some((sound, active))),
-                Command::Stop(channel) => (channel, None),
-                Command::Fade(channel, duration) => {
-                    if let Some(sound) = sounds.get_mut(&channel) {
-                        sound.handle.stop(Tween {
-                            duration,
-                            ..Tween::default()
-                        });
-                    }
-                    continue;
-                }
-                Command::Pause(channel, paused) => {
-                    if let Some(sound) = sounds.get_mut(&channel) {
-                        if paused {
-                            sound.handle.pause(Tween::default());
-                        } else {
-                            sound.handle.resume(Tween::default());
-                        }
-                    }
-                    continue;
-                }
-                Command::Seek(channel, percent) => {
-                    if let Some(sound) = sounds.get_mut(&channel) {
-                        sound
-                            .handle
-                            .seek_to(sound.duration * f64::from(percent) / 100.0);
-                        sound.handle.resume(Tween::default());
-                    }
-                    continue;
-                }
-                Command::Volume(channel, gain) => {
-                    if let Some(sound) = sounds.get_mut(&channel) {
-                        sound.handle.set_volume(decibels(gain), Tween::default());
-                    }
-                    continue;
-                }
-                Command::Pan(channel, pan) => {
-                    if let Some(sound) = sounds.get_mut(&channel) {
-                        sound.handle.set_panning(Panning(pan), Tween::default());
-                    }
-                    continue;
-                }
-            };
-            if let Some(mut current) = sounds.remove(&channel) {
-                current.handle.stop(Tween::default());
-                current.active.playing.store(false, Ordering::Release);
-            }
-            if let Some((sound, active)) = replacement {
-                let duration = sound.duration().as_secs_f64();
-                let handle = mixer.play(sound).map_err(audio_error)?;
-                sounds.insert(
-                    channel,
-                    MixedSound {
-                        handle,
-                        active,
-                        duration,
-                    },
-                );
-            }
-        }
-        samples.fill(0.0);
+        mix(&mut mixer, &mut sounds, commands, paused, &mut samples)?;
+        #[cfg(feature = "video")]
         let active = !paused.load(Ordering::Acquire);
-        if active {
-            let renderer = mixer
-                .backend_mut()
-                .0
-                .as_mut()
-                .ok_or_else(|| Error::Audio("mixer renderer unavailable".into()))?;
-            renderer.on_start_processing();
-            renderer.process(&mut samples, CHANNELS);
-            sounds.retain(|channel, sound| {
-                let state = sound.handle.state();
-                if *channel == 0 && sound.duration > 0.0 {
-                    let percent = 100.0 * sound.handle.position() / sound.duration;
-                    sound
-                        .active
-                        .percent
-                        .store(percent.clamp(0.0, 100.0) as u8, Ordering::Relaxed);
-                }
-                sound.active.playing.store(
-                    !matches!(state, PlaybackState::Paused | PlaybackState::Stopped),
-                    Ordering::Release,
-                );
-                state != PlaybackState::Stopped
-            });
-        }
         #[cfg(feature = "video")]
         let movie_position = if active {
             let track = movie.lock().map_err(audio_error)?.clone();
@@ -496,7 +562,7 @@ fn run(
         };
         #[cfg(target_env = "ohos")]
         let buffer = sink.write(samples).map_err(audio_error)?;
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         let buffer = device.write(samples, stop).map_err(audio_error)?;
         let Some(buffer) = buffer else {
             break;

@@ -2,7 +2,7 @@
 
 mod animation;
 mod archive;
-#[cfg(not(target_env = "ohos"))]
+#[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 mod asset_filter;
 mod audio;
 mod authorization;
@@ -71,3 +71,6 @@ enum Error {
 }
 
 type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(target_arch = "wasm32")]
+mod portable;

@@ -1,22 +1,28 @@
 use crate::{Error, Result, audio::Audio};
 use image::RgbaImage;
+#[cfg(target_arch = "wasm32")]
+use shinki_emu_sdk::video::MpegProgramStreamDecoder as VideoDecoderWorker;
+use shinki_emu_sdk::video::{
+    AudioOutputFormat, DecodeCompletion, DecodedMediaPacket, PcmQueue, VideoLimits,
+};
+#[cfg(not(target_arch = "wasm32"))]
 use shinki_emu_sdk::{
     CoreError,
-    video::{
-        AudioOutputFormat, DecodeCompletion, DecodedMediaPacket, PcmQueue, VideoDecoderWorker,
-        VideoLimits, stage_movie_file,
-    },
+    video::{VideoDecoderWorker, stage_movie_file},
 };
 use std::{
     collections::VecDeque,
-    fs::File,
-    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
     },
     time::Duration,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    fs::File,
+    io::{Read, Write},
 };
 
 const MAX_MOVIE_BYTES: u64 = 512 * 1024 * 1024;
@@ -49,7 +55,10 @@ impl MovieAudio {
 
 pub(crate) struct Movie {
     decoder: VideoDecoderWorker,
+    #[cfg(target_arch = "wasm32")]
+    _file: tempfile::NamedTempFile,
     audio: Option<Arc<MovieAudio>>,
+    // A silent host or a stopped AudioWorklet must not strand Wait::Movie.
     next_audio_frame: Option<u64>,
     video: VecDeque<(u64, RgbaImage)>,
     frame: Option<RgbaImage>,
@@ -65,6 +74,33 @@ pub(crate) struct Movie {
 
 impl Movie {
     pub(crate) fn open(path: PathBuf, cache_directory: Option<Arc<Path>>) -> Result<Self> {
+        #[cfg(target_arch = "wasm32")]
+        let (decoder, file) = {
+            let _ = cache_directory;
+            // The public MPEG decoder needs two independent seekable readers.
+            // Stage only the requested cutscene and release it with its owner.
+            let mut source = crate::portable::Asset::open(&path)?;
+            if source.len() > 64 * 1024 * 1024 {
+                return Err(Error::Invalid("ADV32 browser movie staging limit"));
+            }
+            let mut file = tempfile::NamedTempFile::new()?;
+            std::io::copy(&mut source, &mut file)?;
+            let decoder = VideoDecoderWorker::open(
+                file.path(),
+                VideoLimits {
+                    max_encoded_bytes: MAX_MOVIE_BYTES as usize,
+                    max_audio_packet_bytes: MAX_AUDIO_PACKET_BYTES,
+                    max_video_frame_bytes: MAX_DECODE_BATCH_BYTES / BATCH,
+                },
+                AudioOutputFormat {
+                    sample_rate: MIX_RATE,
+                    channels: 2,
+                },
+            )
+            .map_err(movie_error)?;
+            (decoder, file)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let decoder = VideoDecoderWorker::open_preferred_file(
             move |stop| {
                 let convert = |error: std::io::Error| {
@@ -110,6 +146,8 @@ impl Movie {
         .map_err(movie_error)?;
         Ok(Self {
             decoder,
+            #[cfg(target_arch = "wasm32")]
+            _file: file,
             audio: None,
             next_audio_frame: None,
             video: VecDeque::new(),
@@ -142,6 +180,18 @@ impl Movie {
                 DecodeCompletion::Packets { packets, eof } => {
                     self.eof = eof;
                     for packet in packets {
+                        #[cfg(target_arch = "wasm32")]
+                        {
+                            let end = match &packet {
+                                DecodedMediaPacket::Video { packet, .. } => {
+                                    packet.pts_us.saturating_add(packet.duration_us)
+                                }
+                                DecodedMediaPacket::Audio { packet, .. } => {
+                                    packet.pts_us.saturating_add(packet.duration_us)
+                                }
+                            };
+                            self.duration = self.duration.max(Duration::from_micros(end));
+                        }
                         match packet {
                             DecodedMediaPacket::Audio {
                                 mut packet,
@@ -265,7 +315,10 @@ impl Movie {
     fn start_clock(&mut self, origin: u64) {
         self.clock_started = true;
         self.clock = Duration::from_micros(origin);
-        self.duration = self.duration.saturating_add(self.clock);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.duration = self.duration.saturating_add(self.clock);
+        }
     }
 
     pub(crate) fn frame(&self) -> Option<&RgbaImage> {

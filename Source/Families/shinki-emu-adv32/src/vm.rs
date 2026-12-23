@@ -436,7 +436,7 @@ struct NameEntry {
 
 pub(crate) struct Vm {
     game: Game,
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     gpu: Option<crate::render::GpuCompositor>,
     text_encoding: &'static encoding_rs::Encoding,
     script: Arc<Script>,
@@ -570,7 +570,7 @@ pub(crate) struct Vm {
     texture_variant: u16,
     input_mode: u8,
     skip_disc_check: bool,
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     null_audio: bool,
     display_preference: u8,
     window: VecDeque<WindowCommand>,
@@ -631,7 +631,7 @@ impl Vm {
         let ip = script.entry(0)?;
         Ok(Self {
             game,
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             gpu: None,
             text_encoding,
             script,
@@ -768,7 +768,7 @@ impl Vm {
             texture_variant: 0,
             input_mode: 0,
             skip_disc_check: false,
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             null_audio: false,
             display_preference: 0,
             window: VecDeque::new(),
@@ -808,7 +808,7 @@ impl Vm {
         self.skip_disc_check = skip;
     }
 
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     pub(crate) fn set_null_audio(&mut self, enabled: bool) {
         self.null_audio = enabled;
     }
@@ -816,13 +816,25 @@ impl Vm {
     fn ensure_audio(&mut self) -> Result<()> {
         if self.audio.is_none() {
             self.audio = Some(Audio::open(
-                #[cfg(not(target_env = "ohos"))]
+                #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
                 self.null_audio,
             )?);
         }
         Ok(())
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn render_pcm(
+        &mut self,
+        samples: &mut [f32],
+    ) -> Result<Option<crate::portable::Receipt>> {
+        if let Some(audio) = &mut self.audio {
+            audio.render(samples)
+        } else {
+            samples.fill(0.0);
+            Ok(None)
+        }
+    }
     pub(crate) fn window_command(&mut self) -> Option<WindowCommand> {
         self.window.pop_front()
     }
@@ -842,10 +854,10 @@ impl Vm {
         elapsed: Duration,
         events: &[RuntimeEvent],
     ) -> Result<Option<OwnedPixelBuffer>> {
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         let previous_wait = std::mem::discriminant(&self.wait);
         self.advance_timeline(elapsed, events)?;
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         let frame = if self.gpu.is_some() {
             // Input, first frames and wait transitions are presented immediately.
             // A continuing animation can have one GPU frame in flight.
@@ -856,7 +868,7 @@ impl Vm {
         } else {
             self.render_raster_tick()?
         };
-        #[cfg(target_env = "ohos")]
+        #[cfg(any(target_env = "ohos", target_arch = "wasm32"))]
         let frame = self.render_raster_tick()?;
         if let Some(pixels) = &frame {
             self.last_frame = Some(pixels.clone());
@@ -870,12 +882,12 @@ impl Vm {
         }
         match self.paint(false, self.presentation)? {
             Canvas::Raster(raster) => Ok(Some(self.retain_raster(raster.into_image()))),
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             Canvas::Scene(_) => unreachable!("software presentation uses a raster canvas"),
         }
     }
 
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     fn render_tick(&mut self, defer: bool) -> Result<Option<OwnedPixelBuffer>> {
         let ready = self
             .gpu
@@ -933,7 +945,7 @@ impl Vm {
         }
     }
 
-    #[cfg(not(target_env = "ohos"))]
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     pub(crate) fn enable_hardware_compositor(
         &mut self,
         canvas: StageCanvas,
@@ -954,7 +966,7 @@ impl Vm {
         if let Some(frame) = &self.last_frame {
             return Ok(Some(frame.clone()));
         }
-        #[cfg(not(target_env = "ohos"))]
+        #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
         if let Some(compositor) = &self.gpu {
             // Screen-break tiles sample one frozen image. Only entry into this
             // effect needs a readback, never its animation ticks.
@@ -2548,7 +2560,7 @@ impl Vm {
     fn compose(&mut self) -> Result<RgbaImage> {
         match self.paint(false, None)? {
             Canvas::Raster(raster) => Ok(raster.into_image()),
-            #[cfg(not(target_env = "ohos"))]
+            #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
             Canvas::Scene(_) => unreachable!("snapshot uses a raster canvas"),
         }
     }
@@ -6385,6 +6397,48 @@ mod tests {
         compressed.write_all(&[0, rgb[2], rgb[1], rgb[0]]).unwrap();
         bytes.extend(compressed.finish().unwrap());
         bytes
+    }
+
+    #[test]
+    fn original_slot_round_trip_from_script_across_sessions() {
+        let root = tempfile::tempdir().unwrap();
+        let data = root.path().join("AdvData");
+        for dir in ["MES", "GRP", "SAVEDATA"] {
+            fs::create_dir_all(data.join(dir)).unwrap();
+        }
+        let mut mes = vec![1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0xb6, 0xab, 0];
+        // Same opcode sequence as web/manager-smoke.py save_fixture.
+        mes.extend(b"\x49A\0\x15\xff\0\x18\0\0\x49A\0\x15\xff\0\x3c\x01B\0\x49-\0\x18\x04\0\x15\xff\0\x49A\0\x15\xff\0\x18\0\0");
+        mes.extend(b"\x15\xff\0".repeat(8));
+        fs::write(data.join("MES/start.mes"), mes).unwrap();
+        fs::write(data.join("GRP/A.crx"), colored_crx([64, 128, 192])).unwrap();
+        fs::write(data.join("GRP/B.crx"), colored_crx([192, 128, 64])).unwrap();
+        fs::write(data.join("SAVEDATA/TEST01.dat"), vec![0; 0x56fe4]).unwrap();
+        let enter = RuntimeEvent::Key {
+            code: KeyCode::Enter,
+            state: KeyState::Pressed,
+            modifiers: KeyModifiers {
+                shift: false,
+                control: false,
+                alt: false,
+                super_key: false,
+            },
+        };
+        for count in [4, 1] {
+            let mut vm = Vm::new(Game::find(root.path()).unwrap().unwrap(), None).unwrap();
+            vm.tick(Duration::ZERO, &[]).unwrap();
+            for _ in 0..count {
+                vm.tick(Duration::from_millis(16), std::slice::from_ref(&enter))
+                    .unwrap();
+            }
+            assert_eq!(&vm.compose().unwrap().as_raw()[..4], &[192, 128, 64, 255]);
+            assert_eq!(
+                fs::metadata(data.join("SAVEDATA/TEST00.dat"))
+                    .unwrap()
+                    .len(),
+                0x56fe4
+            );
+        }
     }
 
     #[test]

@@ -102,6 +102,7 @@ impl SceneLayer {
         }
     }
 
+    #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
     pub(crate) fn has_mask(&self) -> bool {
         self.visible
             && self

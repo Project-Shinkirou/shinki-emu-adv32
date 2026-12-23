@@ -72,7 +72,7 @@ jobs:
             ]') }}
     env:
       CARGO_INCREMENTAL: '0'
-      COREKIT_REF: e1de471b7ae6c54a6c1e7fe1b9f1f27cec92d922
+      COREKIT_REF: 96aa17b2126d573e15929d0a2b1add17d566d0c5
       TARGET: ${{ matrix.target }}
       CORE_REPO: https://github.com/${{ github.repository }}
       CORE_PLUGIN: shinki.emu.adv32
@@ -238,7 +238,7 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       MODE: signed-input
-      COREKIT_REV: e1de471b7ae6c54a6c1e7fe1b9f1f27cec92d922
+      COREKIT_REV: 96aa17b2126d573e15929d0a2b1add17d566d0c5
       CORE_REPO: https://github.com/${{ github.repository }}
       PLUGIN_ID: shinki.emu.adv32
       PRODUCER: shinki-emu-adv32
@@ -335,9 +335,9 @@ jobs:
     permissions:
       contents: write
       actions: read
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@e1de471b7ae6c54a6c1e7fe1b9f1f27cec92d922
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@96aa17b2126d573e15929d0a2b1add17d566d0c5
     with:
-      corekit-rev: e1de471b7ae6c54a6c1e7fe1b9f1f27cec92d922
+      corekit-rev: 96aa17b2126d573e15929d0a2b1add17d566d0c5
       plugin-id: shinki.emu.adv32
       targets: '["x86_64-pc-windows-msvc","x86_64-unknown-linux-gnu","x86_64-apple-darwin","aarch64-apple-darwin","aarch64-linux-android","x86_64-linux-android","aarch64-apple-ios","aarch64-unknown-linux-ohos"]'
       artifact-pattern: standalone-shinki.emu.adv32-*

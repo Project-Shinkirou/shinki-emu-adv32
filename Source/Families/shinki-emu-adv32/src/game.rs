@@ -5,8 +5,7 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
-    fs::{self, File},
-    io::Read,
+    fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -272,7 +271,13 @@ fn index_directory(
     Ok(())
 }
 
+#[cfg(target_arch = "wasm32")]
 pub(crate) fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
+    Ok(crate::portable::read(path, max)?)
+}
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_bounded(path: &Path, max: usize) -> Result<Vec<u8>> {
+    use std::{fs::File, io::Read};
     let file = File::open(path)?;
     let length = file.metadata()?.len();
     if length > max as u64 {

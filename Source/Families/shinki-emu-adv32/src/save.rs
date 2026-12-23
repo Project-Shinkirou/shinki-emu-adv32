@@ -626,6 +626,8 @@ impl Saves {
         staged.write_all(data)?;
         staged.as_file().sync_all()?;
         staged.persist(path).map_err(|error| error.error)?;
+        #[cfg(target_arch = "wasm32")]
+        crate::portable::commit(path)?;
         self.persisted_system.clone_from(&self.system);
         Ok(())
     }
@@ -688,16 +690,37 @@ impl Saves {
             png.persist(path.with_extension("png"))
                 .map_err(|error| error.error)?;
         }
+        #[cfg(target_arch = "wasm32")]
+        let target = path.to_path_buf();
         match path {
             Cow::Borrowed(path) => {
                 staged.persist(path).map_err(|error| error.error)?;
             }
             Cow::Owned(path) => {
+                #[cfg(not(target_arch = "wasm32"))]
                 staged
                     .persist_noclobber(&path)
                     .map_err(|error| error.error)?;
+                // MEMFS does not implement the hard link used by persist_noclobber.
+                // Exclusive create preserves the original no-overwrite contract.
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let mut destination = fs::File::create_new(&path)?;
+                    if let Err(error) = destination.write_all(&bytes) {
+                        drop(destination);
+                        let _ = fs::remove_file(&path);
+                        return Err(error.into());
+                    }
+                }
                 self.slots.insert(slot, path);
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            if self.layout.classic.is_none() {
+                crate::portable::commit(&target.with_extension("png"))?;
+            }
+            crate::portable::commit(&target)?;
         }
         Ok(())
     }
@@ -715,6 +738,8 @@ impl Saves {
         staged
             .persist(self.directory.join(format!("PRE{namespace}{slot:02}.dat")))
             .map_err(|error| error.error)?;
+        #[cfg(target_arch = "wasm32")]
+        crate::portable::commit(&self.directory.join(format!("PRE{namespace}{slot:02}.dat")))?;
         Ok(())
     }
 
