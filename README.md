@@ -28,7 +28,7 @@ cargo build --locked --workspace --target <target>
 cargo test --locked --workspace --target <target>
 ```
 
-The ADV32 adapter builds FFmpeg using CoreKit's pinned vcpkg configuration. Use the exact CoreKit commit recorded in [CI](.github/workflows/ci.yml). The workflow lists the host prerequisites and makes the built FFmpeg libraries available to tests on Windows and Linux. If CoreKit is private, set `COREKIT_READ_TOKEN` to a read-only token for it.
+Use the exact CoreKit commit recorded in [CI](.github/workflows/ci.yml). The release dependency check rejects FFmpeg Rust bindings.
 
 ### Android ARM64 standalone candidate
 
@@ -43,17 +43,19 @@ CoreKit stages the ARM64 ZIP from the release build’s Cargo output, as shown i
 
 ## CI packages
 
-Every hosted row builds its own release cdylib. CI resolves the native dependencies and licenses from that build's Cargo output, stages the ZIP, `core.json`, and `receipt.json` outside the checkout, and verifies the package before upload. The ABI descriptor and package use `0.1.0-ci.<run-number>` for branch pushes and pull requests, the exact `version` supplied to `workflow_dispatch`, or the SemVer in the release tag. The receipt and the manifest's `source-commit.txt` bind the archive to the ADV32 checkout SHA. The job summary records the verified archive SHA-256.
+[The producer entry point](.shinki/core-ci.py) runs engine checks and records the locked release build. The pinned CoreKit `core-ci.yml` provides platform tools, resolves dependencies and license notices, and validates the staged package against the runtime descriptor. Routine pull requests check Linux x64. Branch pushes do not start a release.
 
-The same ZIP contains [FFmpeg corresponding source and rebuild instructions](docs/licenses/shinki-emu-adv32/FFMPEG.md) under `licenses/ffmpeg-source/`. Windows and Linux use replaceable FFmpeg shared libraries. Both macOS architectures and Android ARM64 statically link FFmpeg and require rebuilding the core against the modified library.
+Every hosted row builds its own release cdylib. CI resolves the native dependencies and licenses from that build's Cargo output, stages the ZIP, `core.json`, and `receipt.json` outside the checkout, and verifies the package before upload. The ABI descriptor and package use `0.0.0-ci.<run-number>` for pull requests, the exact `version` supplied to `workflow_dispatch`, or the SemVer in the release tag. The receipt and the manifest's `source-commit.txt` bind the archive to the ADV32 checkout SHA. The receipt records the archive SHA-256.
+
+For historical FFmpeg-based packages see [corresponding source and rebuild instructions](docs/licenses/shinki-emu-adv32/FFMPEG.md). Check the actual closure for each release.
 
 Outside release runs, private CI uploads the verified artifact. Public CI uploads it on manual dispatch with `upload_reviewed_artifact` enabled after license review.
 
 ### Publish a standalone release
 
-1. Publish the required ShinkiEMU Manager release first. Manually dispatch the five CI rows at the exact release commit and version. Before tagging, review the resulting ZIPs and source inputs and verify shared-library replacement. The static rows unpack the staged ZIP and rebuild the core with an observable FFmpeg source change. That check verifies relinking and the ABI export; it does not run the core on an Android device.
+1. Publish the required Manager release first. Review the exact dependency closure, corresponding sources and relinking requirements before tagging.
 2. Tag a reviewed commit already on this repository's `main`. Use the exact product SemVer as the tag, for example `0.1.0-beta.1`, with no prefix. Reserve creation, updates, and deletion of these tags for release maintainers in the repository ruleset.
-3. CI publishes only the verified standalone ZIPs after all target jobs succeed. OpenHarmony is separate. If the build needs a retry, rerun all jobs for that tag run.
+3. CoreKit verifies the desktop, Android and Web ZIPs and the iOS and OpenHarmony composition archives before publishing. The host signs the assembled mobile packages. For transient runner failures, rerun only the failed jobs.
 
 ## Local OpenHarmony integration
 

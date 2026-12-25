@@ -12,7 +12,7 @@ dynamic-plugin-export = []
 video = ["shinki-emu-sdk/video"]
 
 [dependencies]
-roukaku-legacy-media = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "516e7924c07cf6770777b18c5eee02f944492f02" }
+roukaku-legacy-media = { git = "https://github.com/Project-Shinkirou/RoukakuEngine", rev = "ff990a944414a4a518163dea42ac31315f1ade55" }
 encoding_rs.workspace = true
 flate2.workspace = true
 fontdb.workspace = true
