@@ -250,6 +250,7 @@ fn descriptor() -> abi::Descriptor {
         behavior: Some(shinki_emu_abi::behaviors!(
             abi::CAP_CPU_SURFACE => 1,
             abi::CAP_RENDER_EXTENT => 1,
+            abi::GPU_SCENE_SERVICE => 1,
             abi::ASSET_UPSCALE_SERVICE => 1,
         )),
         #[cfg(target_env = "ohos")]
@@ -1095,6 +1096,10 @@ fn negotiated_v4_tables_are_versioned() {
 fn descriptor_declares_asset_upscale_only_for_native_sprites() {
     let desc = descriptor();
     // SAFETY: the descriptor and callback are defined by this crate.
+    assert_eq!(
+        unsafe { desc.supports(abi::GPU_SCENE_SERVICE, 1) }.unwrap(),
+        !cfg!(any(target_env = "ohos", target_arch = "wasm32"))
+    );
     assert_eq!(
         unsafe { desc.supports(abi::ASSET_UPSCALE_SERVICE, 1) }.unwrap(),
         !cfg!(any(target_env = "ohos", target_arch = "wasm32"))
