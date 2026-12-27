@@ -254,7 +254,9 @@ fn descriptor() -> abi::Descriptor {
             abi::ASSET_UPSCALE_SERVICE => 1,
         )),
         #[cfg(target_env = "ohos")]
-        behavior: Some(shinki_emu_abi::behaviors!(abi::CAP_CPU_SURFACE => 1, abi::CAP_RENDER_EXTENT => 1)),
+        behavior: Some(
+            shinki_emu_abi::behaviors!(abi::CAP_CPU_SURFACE => 1, abi::CAP_RENDER_EXTENT => 1),
+        ),
         #[cfg(target_arch = "wasm32")]
         behavior: Some(shinki_emu_abi::behaviors!(abi::CAP_CPU_SURFACE => 1)),
         formats: FORMATS.as_ptr(),
@@ -360,7 +362,53 @@ struct Shared {
     leases: Arc<AtomicUsize>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+type Batch = Arc<Mutex<Option<Vec<RuntimeEvent>>>>;
+
+// Pack adjacent input into the same bounded ABI-sized batch while the VM
+// is busy painting. Taking the batch seals it before the worker runs it.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct InputTail(Mutex<Option<Batch>>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl InputTail {
+    fn send(
+        &self,
+        queue: &SyncSender<Command>,
+        command: Command,
+    ) -> std::result::Result<(), TrySendError<Command>> {
+        let mut tail = self.0.lock().unwrap();
+        match command {
+            Command::Input(events)
+                if !events
+                    .iter()
+                    .any(|e| matches!(e, RuntimeEvent::WindowSuspended { .. })) =>
+            {
+                if let Some(batch) = tail.as_ref()
+                    && let Some(pending) = batch.lock().unwrap().as_mut()
+                    && pending.len() + events.len() <= 256
+                {
+                    pending.extend(events);
+                    return Ok(());
+                }
+                let batch = Arc::new(Mutex::new(Some(events)));
+                queue.try_send(Command::Batch(batch.clone()))?;
+                *tail = Some(batch);
+                Ok(())
+            }
+            barrier => {
+                queue.try_send(barrier)?;
+                *tail = None;
+                Ok(())
+            }
+        }
+    }
+}
+
 enum Command {
+    #[cfg(not(target_arch = "wasm32"))]
+    Batch(Batch),
     Input(Vec<RuntimeEvent>),
     #[cfg(not(target_arch = "wasm32"))]
     Pause(bool),
@@ -369,6 +417,8 @@ enum Command {
 struct Handle {
     shared: Arc<Shared>,
     queue: SyncSender<Command>,
+    #[cfg(not(target_arch = "wasm32"))]
+    tail: InputTail,
     #[cfg(target_arch = "wasm32")]
     execution: std::cell::RefCell<Execution>,
     #[cfg(target_arch = "wasm32")]
@@ -527,6 +577,8 @@ unsafe extern "C" fn open(
             session: Box::into_raw(Box::new(Handle {
                 shared,
                 queue,
+                #[cfg(not(target_arch = "wasm32"))]
+                tail: InputTail::default(),
                 #[cfg(not(target_arch = "wasm32"))]
                 thread,
                 #[cfg(target_arch = "wasm32")]
@@ -694,6 +746,10 @@ impl Execution {
     fn step(&mut self, shared: &Shared, command: Option<Command>) -> Result<()> {
         let mut events = Vec::new();
         match command {
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(Command::Batch(batch)) => {
+                events = batch.lock().unwrap().take().unwrap();
+            }
             Some(Command::Input(input)) => {
                 for event in &input {
                     if let RuntimeEvent::WindowSuspended { suspended } = event {
@@ -820,7 +876,11 @@ unsafe extern "C" fn input(
             )
         }
         .map_err(invalid)?;
-        match session.queue.try_send(Command::Input(events)) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let sent = session.tail.send(&session.queue, Command::Input(events));
+        #[cfg(target_arch = "wasm32")]
+        let sent = session.queue.try_send(Command::Input(events));
+        match sent {
             Ok(()) => Ok(()),
             Err(TrySendError::Full(_)) => Err(invalid(abi::CAPACITY)),
             Err(TrySendError::Disconnected(_)) => {
@@ -862,8 +922,8 @@ unsafe extern "C" fn control(
         #[cfg(not(target_arch = "wasm32"))]
         {
             session
-                .queue
-                .try_send(Command::Pause(paused))
+                .tail
+                .send(&session.queue, Command::Pause(paused))
                 .map_err(|_| invalid(abi::CAPACITY))
         }
         #[cfg(target_arch = "wasm32")]
@@ -1104,4 +1164,47 @@ fn descriptor_declares_asset_upscale_only_for_native_sprites() {
         unsafe { desc.supports(abi::ASSET_UPSCALE_SERVICE, 1) }.unwrap(),
         !cfg!(any(target_env = "ohos", target_arch = "wasm32"))
     );
+}
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn rapid_input_is_bounded_and_ordered_across_pause_and_consumption() {
+    let (tx, rx) = sync_channel(64);
+    let tail = InputTail::default();
+    let send = |i: usize| {
+        tail.send(
+            &tx,
+            Command::Input(vec![RuntimeEvent::PointerMove {
+                x: i as f32,
+                y: 0.0,
+            }]),
+        )
+        .unwrap()
+    };
+    for i in 0..1200 {
+        if i == 600 {
+            tail.send(&tx, Command::Pause(true)).unwrap();
+        }
+        send(i);
+    }
+    let mut index = 0;
+    for size in [256, 256, 88, 0, 256, 256, 88] {
+        match rx.try_recv().unwrap() {
+            Command::Pause(true) => assert_eq!((index, size), (600, 0)),
+            Command::Batch(batch) => {
+                let events = batch.lock().unwrap().take().unwrap();
+                assert_eq!(events.len(), size);
+                for event in events {
+                    let RuntimeEvent::PointerMove { x, .. } = event else {
+                        panic!()
+                    };
+                    assert_eq!(x as usize, index);
+                    index += 1;
+                }
+            }
+            _ => panic!(),
+        }
+    }
+    assert_eq!(index, 1200);
+    send(1200);
+    assert!(matches!(rx.try_recv(), Ok(Command::Batch(_))));
 }

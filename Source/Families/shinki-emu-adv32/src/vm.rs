@@ -3237,7 +3237,7 @@ impl Vm {
                     .is_some_and(|comments| comments.suppress_dialogue_wait)
                 {
                     self.wait = Wait::Input;
-                    self.frame_dirty = self.background.is_some();
+                    self.frame_dirty |= self.background.is_some();
                 }
                 self.record_current_dialogue()?;
             }
@@ -6454,7 +6454,7 @@ mod tests {
         let mut mes = Vec::from(1u32.to_le_bytes());
         mes.extend(3u32.to_le_bytes());
         mes.extend([0, 0, 0xb6, 0xab, 0]);
-        mes.extend(b"\x49bg\\first\0\x3c\x04bst\\actor\0\x3f\0.\0\x06\0\0\x49Bg\\second\0\0\0\0");
+        mes.extend(b"\x49bg\\first\0\x3c\x04bst\\actor\0\x3f\0.\0\x06\0\0\x49-\0\x06\0\0\x49Bg\\second\0\0\0\0");
         fs::write(scripts.join("START.MES"), mes).unwrap();
         fs::write(backgrounds.join("FIRST.CRX"), colored_crx([25, 50, 75])).unwrap();
         fs::write(backgrounds.join("second.crx"), colored_crx([35, 55, 85])).unwrap();
@@ -6464,6 +6464,14 @@ mod tests {
         let first = vm.tick(Duration::ZERO, &[]).unwrap().unwrap();
         assert_eq!(&first[..4], &[90, 110, 130, 255]);
         assert!(vm.tick(Duration::from_secs(1), &[]).unwrap().is_none());
+        // A background reset followed immediately by an input wait must
+        // publish the cleared canvas even when surface 1 is empty.
+        vm.advance(false).unwrap();
+        let cleared = vm
+            .tick(Duration::ZERO, &[])
+            .unwrap()
+            .expect("cleared scene");
+        assert_eq!(&cleared[..3], &[0, 0, 0]);
         let second = vm
             .tick(
                 Duration::ZERO,
