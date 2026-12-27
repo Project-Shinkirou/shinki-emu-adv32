@@ -8,7 +8,7 @@ use image::RgbaImage;
 #[cfg(not(any(target_env = "ohos", target_arch = "wasm32")))]
 use roukaku_media_core::{OwnedPixelBuffer, TextureFrame};
 use std::{
-    io::{Cursor, Read},
+    io::{BufReader, Cursor, Read},
     sync::{Arc, OnceLock},
 };
 
@@ -135,24 +135,52 @@ impl Crx {
         } else {
             row_length
         };
-        let mut rgba = Vec::with_capacity(pixels * 4);
-        for row in bytes.chunks_exact(stride) {
-            for pixel in row[..row_length].chunks_exact(channels) {
-                let color = match channels {
-                    1 => *palette
-                        .get(usize::from(pixel[0]))
-                        .ok_or(Error::Invalid("CRXG palette index"))?,
-                    3 => [pixel[2], pixel[1], pixel[0], 255],
-                    4 if alpha_mode == 1 => [pixel[2], pixel[1], pixel[0], pixel[3]],
-                    4 => {
-                        let mask = if alpha_mode == 2 { 0 } else { 255 };
-                        [pixel[3], pixel[2], pixel[1], pixel[0] ^ mask]
-                    }
-                    _ => unreachable!(),
-                };
-                rgba.extend_from_slice(&color);
+        let rgba = match channels {
+            // A four-channel row never needs padding. Reuse the decoded allocation.
+            4 => {
+                let mut rgba = bytes;
+                let mask = if alpha_mode == 2 { 0 } else { 255 };
+                for pixel in rgba.as_chunks_mut::<4>().0 {
+                    let [a, b, c, d] = *pixel;
+                    *pixel = if alpha_mode == 1 {
+                        [c, b, a, d]
+                    } else {
+                        [d, c, b, a ^ mask]
+                    };
+                }
+                rgba
             }
-        }
+            3 => {
+                let mut rgba = vec![0; pixels * 4];
+                for (row, out) in bytes
+                    .chunks_exact(stride)
+                    .zip(rgba.chunks_exact_mut(width * 4))
+                {
+                    for (&[b, g, r], dest) in row[..row_length]
+                        .as_chunks::<3>()
+                        .0
+                        .iter()
+                        .zip(out.as_chunks_mut::<4>().0)
+                    {
+                        *dest = [r, g, b, 255];
+                    }
+                }
+                rgba
+            }
+            _ => {
+                let mut rgba = Vec::with_capacity(pixels * 4);
+                for row in bytes.chunks_exact(stride) {
+                    for &index in &row[..row_length] {
+                        rgba.extend_from_slice(
+                            palette
+                                .get(usize::from(index))
+                                .ok_or(Error::Invalid("CRXG palette index"))?,
+                        );
+                    }
+                }
+                rgba
+            }
+        };
         let image = RgbaImage::from_raw(width as u32, height as u32, rgba)
             .ok_or(Error::Invalid("CRXG raster"))?;
         Ok(Self::from_image(x, y, image))
@@ -219,7 +247,8 @@ fn unpack_lz(packed: &[u8], size: usize) -> Result<Vec<u8>> {
 
 fn unpack_rows(packed: &[u8], width: usize, height: usize, channels: usize) -> Result<Vec<u8>> {
     let row_length = width * channels;
-    let mut input = ZlibDecoder::new(packed);
+    // Run-coded channels read one byte at a time. Buffer the decompressor output.
+    let mut input = BufReader::new(ZlibDecoder::new(packed));
     let mut data = vec![0u8; height * row_length];
     if channels == 1 {
         input.read_exact(&mut data)?;
@@ -241,15 +270,21 @@ fn unpack_rows(packed: &[u8], width: usize, height: usize, channels: usize) -> R
         let previous = above
             .get(start.saturating_sub(row_length)..start)
             .unwrap_or_default();
-        for x in 0..row_length {
-            let prediction = match filter {
-                0 if x >= channels => row[x - channels],
-                1 => previous[x],
-                2 if x >= channels => previous[x - channels],
-                3 if x < row_length - channels => previous[x + channels],
-                _ => 0,
-            };
-            row[x] = row[x].wrapping_add(prediction);
+        // The left predictor is recursive. The others add independent byte spans.
+        let (dest, predictor) = match filter {
+            0 => {
+                for x in channels..row_length {
+                    row[x] = row[x].wrapping_add(row[x - channels]);
+                }
+                continue;
+            }
+            1 => (row, previous),
+            2 => (&mut row[channels..], previous),
+            3 => (row, &previous[channels..]),
+            _ => unreachable!(),
+        };
+        for (value, &prediction) in dest.iter_mut().zip(predictor) {
+            *value = value.wrapping_add(prediction);
         }
     }
     Ok(data)
@@ -292,6 +327,55 @@ mod tests {
     use super::*;
     use flate2::{Compression, write::ZlibEncoder};
     use std::io::Write;
+
+    #[test]
+    fn row_filters_leave_unpredicted_edges_intact() {
+        for channels in [3, 4] {
+            for width in [1, 2, 7] {
+                let len = channels * width;
+                let mut raw = Vec::new();
+                let mut expected = Vec::new();
+                for filter in 0..=3 {
+                    raw.push(filter);
+                    for x in 0..len {
+                        let residual = (x * 31 + filter as usize * 89 + 227) as u8;
+                        raw.push(residual);
+                        let n = expected.len();
+                        let pred = match filter {
+                            0 if x >= channels => expected[n - channels],
+                            1 => expected[n - len],
+                            2 if x >= channels => expected[n - len - channels],
+                            3 if x + channels < len => expected[n - len + channels],
+                            _ => 0,
+                        };
+                        expected.push(residual.wrapping_add(pred));
+                    }
+                }
+                let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
+                encoder.write_all(&raw).unwrap();
+                let packed = encoder.finish().unwrap();
+                assert_eq!(unpack_rows(&packed, width, 4, channels).unwrap(), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn converts_padded_bgr_and_all_alpha_modes() {
+        for (depth, alpha, expected) in [
+            (0u16, 0u16, [3, 2, 1, 255]),
+            (1, 0, [4, 3, 2, 254]),
+            (1, 1, [3, 2, 1, 4]),
+            (1, 2, [4, 3, 2, 1]),
+        ] {
+            let mut crx = b"CRXG".to_vec();
+            for word in [0, 0, 1, 2, 1, 0, depth, alpha] {
+                crx.extend_from_slice(&word.to_le_bytes());
+            }
+            crx.extend_from_slice(&[255, 1, 2, 3, 4, 1, 2, 3, 4]);
+            let decoded = Crx::decode(&crx).unwrap();
+            assert_eq!(decoded.image.as_raw(), &expected.repeat(2));
+        }
+    }
 
     #[test]
     fn decodes_a_numbered_pack_member_with_total_length_in_the_header() {
