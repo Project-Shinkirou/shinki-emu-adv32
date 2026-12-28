@@ -1,4 +1,6 @@
 //! Indexed ADV32 resource bundles. Payloads are read on demand.
+pub(crate) mod vfs;
+
 use crate::{
     Error, Result,
     binary::{c_string, decode_japanese, dword},
@@ -21,8 +23,26 @@ pub(crate) struct Span {
     size: u64,
 }
 
-pub(crate) struct Archive {
-    file: PathBuf,
+pub(crate) trait ArchiveSource {
+    type Reader: Read + Seek;
+    fn open_reader(&self) -> Result<(Self::Reader, u64)>;
+}
+
+impl ArchiveSource for PathBuf {
+    type Reader = File;
+
+    fn open_reader(&self) -> Result<(File, u64)> {
+        let file = File::open(self)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let length = file.metadata()?.len();
+        #[cfg(target_arch = "wasm32")]
+        let length = file.len();
+        Ok((file, length))
+    }
+}
+
+pub(crate) struct Archive<S = PathBuf> {
+    file: S,
     names: BTreeMap<String, Span>,
     by_offset: BTreeMap<u64, Span>,
     numbered: Vec<Span>,
@@ -30,15 +50,17 @@ pub(crate) struct Archive {
 
 impl Archive {
     pub(crate) fn open(path: &Path) -> Result<Self> {
-        let mut file = File::open(path)?;
-        #[cfg(not(target_arch = "wasm32"))]
-        let length = file.metadata()?.len();
-        #[cfg(target_arch = "wasm32")]
-        let length = file.len();
+        Self::from_source(path.to_owned())
+    }
+}
+
+impl<S: ArchiveSource> Archive<S> {
+    fn from_source(source: S) -> Result<Self> {
+        let (mut file, length) = source.open_reader()?;
         let mut header = [0; 16];
         file.read_exact(&mut header)?;
         let mut archive = Self {
-            file: path.to_path_buf(),
+            file: source,
             names: BTreeMap::new(),
             by_offset: BTreeMap::new(),
             numbered: Vec::new(),
@@ -137,11 +159,7 @@ impl Archive {
         if span.size > max as u64 {
             return Err(Error::Invalid("ADV32 archive member length"));
         }
-        let mut file = File::open(&self.file)?;
-        #[cfg(not(target_arch = "wasm32"))]
-        let length = file.metadata()?.len();
-        #[cfg(target_arch = "wasm32")]
-        let length = file.len();
+        let (mut file, length) = self.file.open_reader()?;
         read_range(&mut file, span.offset, span.size as usize, length)
     }
 }
@@ -164,7 +182,12 @@ fn checked_span(record: &[u8], first: u64, length: u64) -> Result<Span> {
     Ok(Span { offset, size })
 }
 
-fn read_range(file: &mut File, offset: u64, size: usize, length: u64) -> Result<Vec<u8>> {
+fn read_range(
+    file: &mut (impl Read + Seek),
+    offset: u64,
+    size: usize,
+    length: u64,
+) -> Result<Vec<u8>> {
     if !offset
         .checked_add(size as u64)
         .is_some_and(|end| end <= length)

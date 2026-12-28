@@ -26,7 +26,7 @@ roukaku-media-core.workspace = true
 roukaku-text.workspace = true
 rustfft.workspace = true
 shinki-emu-abi = { workspace = true, features = ["diagnostic-bridge"] }
-shinki-emu-sdk = { workspace = true, features = ["storage", "runtime", "image", "text", "audio", "resources"] }
+shinki-emu-sdk = { workspace = true, features = ["storage", "runtime", "vfs", "image", "text", "audio", "resources"] }
 tempfile.workspace = true
 thiserror.workspace = true
 time = { workspace = true, features = ["local-offset"] }

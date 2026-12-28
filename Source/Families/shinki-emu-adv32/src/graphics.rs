@@ -1,6 +1,6 @@
 use crate::{
     Error, Result,
-    archive::Archive,
+    archive::{Archive, ArchiveSource},
     binary::{c_string, decode_japanese, dword, range},
     crx::Crx,
     game::{Game, read_bounded},
@@ -148,7 +148,11 @@ fn load(game: &Game, name: &str, archives: &mut LruCache<PathBuf, Archive>) -> R
     Ok(Arc::new(result))
 }
 
-pub(crate) fn decode_archive_image(archive: &Archive, data: &[u8], depth: u8) -> Result<Crx> {
+pub(crate) fn decode_archive_image(
+    archive: &Archive<impl ArchiveSource>,
+    data: &[u8],
+    depth: u8,
+) -> Result<Crx> {
     if depth >= 8 {
         return Err(Error::Invalid("CRX image reference depth"));
     }
@@ -164,7 +168,11 @@ pub(crate) fn decode_archive_image(archive: &Archive, data: &[u8], depth: u8) ->
     apply_diff(base, decode_delta(archive, diff, depth + 1)?)
 }
 
-fn decode_delta(archive: &Archive, data: &[u8], depth: u8) -> Result<Crx> {
+fn decode_delta(
+    archive: &Archive<impl ArchiveSource>,
+    data: &[u8],
+    depth: u8,
+) -> Result<Crx> {
     if depth >= 8 {
         return Err(Error::Invalid("CRX delta reference depth"));
     }

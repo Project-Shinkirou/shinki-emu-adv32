@@ -190,7 +190,11 @@ static API: abi::CoreApi = abi::CoreApi {
     state: Some(state),
     cancel: Some(cancel),
     close: Some(close),
-    extension: Some(extension),
+    extension: Some(shinki_emu_sdk::vfs_extension!(
+        crate::archive::vfs::mount,
+        extension,
+        crate::archive::vfs::mount_tree
+    )),
 };
 
 type Result<T> = std::result::Result<T, NativeFailure>;

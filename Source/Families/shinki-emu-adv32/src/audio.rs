@@ -344,7 +344,7 @@ fn read_audio(game: &Game, name: &str, voice_archive: &mut Option<Archive>) -> R
     read_bounded(path, MAX_ASSET_BYTES)
 }
 
-fn decode(data: &[u8], stop: &AtomicBool) -> Result<StaticSoundData> {
+pub(crate) fn decode(data: &[u8], stop: &AtomicBool) -> Result<StaticSoundData> {
     if !data.starts_with(b"XPCM") {
         return shinki_emu_sdk::decode_audio(data, MAX_DECODED_FRAMES, stop).map_err(audio_error);
     }
