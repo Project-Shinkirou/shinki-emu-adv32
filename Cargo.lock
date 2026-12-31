@@ -3297,7 +3297,7 @@ dependencies = [
 
 [[package]]
 name = "shinki-emu-adv32"
-version = "0.1.0"
+version = "0.1.11"
 dependencies = [
  "encoding_rs",
  "flate2",
@@ -3346,7 +3346,7 @@ dependencies = [
 
 [[package]]
 name = "shinki-emu-core-shinki-emu-adv32"
-version = "0.1.0"
+version = "0.1.11"
 dependencies = [
  "shinki-emu-adv32",
 ]
