@@ -84,9 +84,9 @@ jobs:
       max-parallel: 2
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@0799e98441e2d7ae71405dd9f212df2a72a4225e
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-ci.yml@f86a91f6ffdf951ce8e3c105ee6ef4ece44c4ad8
     with:
-      corekit-rev: 0799e98441e2d7ae71405dd9f212df2a72a4225e
+      corekit-rev: f86a91f6ffdf951ce8e3c105ee6ef4ece44c4ad8
       platform-setup: true
       verify-product-runtime: true
       runner: ${{ matrix.runner }}
@@ -114,7 +114,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
-      COREKIT_REV: 0799e98441e2d7ae71405dd9f212df2a72a4225e
+      COREKIT_REV: f86a91f6ffdf951ce8e3c105ee6ef4ece44c4ad8
       MANAGER_REV: 7af2ec8b041349b5e312a787e1b9104527b15956
       ROUKAKU_REV: 0ab1e4b5dbee880bc13bc37de6c20844b2688534
       TARGET: ${{ needs.plan.outputs.web }}
@@ -181,9 +181,9 @@ jobs:
     permissions:
       contents: write
       actions: read
-    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@0799e98441e2d7ae71405dd9f212df2a72a4225e
+    uses: Project-Shinkirou/ShinkiEMU-CoreKit/.github/workflows/core-publish.yml@f86a91f6ffdf951ce8e3c105ee6ef4ece44c4ad8
     with:
-      corekit-rev: 0799e98441e2d7ae71405dd9f212df2a72a4225e
+      corekit-rev: f86a91f6ffdf951ce8e3c105ee6ef4ece44c4ad8
       plugin-id: shinki.emu.adv32
       targets: ${{ needs.plan.outputs.targets }}
       artifact-pattern: '*-shinki.emu.adv32-*'
